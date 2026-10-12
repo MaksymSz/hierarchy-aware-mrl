@@ -1,0 +1,88 @@
+.DEFAULT_GOAL := help
+
+UV ?= uv
+EXPERIMENT ?= baseline
+ARGS ?=
+AIRFLOW_PYTHON ?= 3.12
+AIRFLOW_VERSION := 3.1.8
+AIRFLOW_ENV := .airflow-venv
+AIRFLOW_HOME := $(CURDIR)/.airflow
+AIRFLOW__CORE__DAGS_FOLDER := $(CURDIR)/dags
+AIRFLOW__CORE__LOAD_EXAMPLES := False
+export AIRFLOW_HOME AIRFLOW__CORE__DAGS_FOLDER AIRFLOW__CORE__LOAD_EXAMPLES
+
+.PHONY: help setup lock test lint format typecheck check smoke validate collect preprocess train evaluate pipeline build workflow-install airflow airflow-check airflow-trigger
+
+help:
+	@echo "setup | lock | check | format | smoke | build"
+	@echo "validate | collect | preprocess | train | evaluate | pipeline"
+	@echo "workflow-install | airflow | airflow-check | airflow-trigger (Linux/WSL2)"
+	@echo "Options: EXPERIMENT=baseline/mrl/hierarchical/hierarchy_mrl ARGS=--validate-only"
+
+setup:
+	$(UV) sync --locked --group dev
+
+lock:
+	$(UV) lock
+
+test:
+	$(UV) run --locked pytest
+
+lint:
+	$(UV) run --locked ruff check .
+	$(UV) run --locked ruff format --check .
+
+format:
+	$(UV) run --locked ruff check --fix .
+	$(UV) run --locked ruff format .
+
+typecheck:
+	$(UV) run --locked mypy
+
+check: lint typecheck test
+
+smoke:
+	$(UV) run --locked arxiv-mrl validate --experiment baseline
+	$(UV) run --locked arxiv-mrl validate --experiment mrl
+	$(UV) run --locked arxiv-mrl validate --experiment hierarchical
+	$(UV) run --locked arxiv-mrl validate --experiment hierarchy_mrl
+
+validate:
+	$(UV) run --locked arxiv-mrl validate --experiment "$(EXPERIMENT)" $(ARGS)
+
+collect:
+	$(UV) run --locked arxiv-mrl collect --experiment "$(EXPERIMENT)" $(ARGS)
+
+preprocess:
+	$(UV) run --locked arxiv-mrl preprocess --experiment "$(EXPERIMENT)" $(ARGS)
+
+train:
+	$(UV) run --locked arxiv-mrl train --experiment "$(EXPERIMENT)" $(ARGS)
+
+evaluate:
+	$(UV) run --locked arxiv-mrl evaluate --experiment "$(EXPERIMENT)" $(ARGS)
+
+# Recursive invocations preserve order even under make -j.
+pipeline:
+	$(MAKE) collect EXPERIMENT="$(EXPERIMENT)" ARGS="$(ARGS)"
+	$(MAKE) preprocess EXPERIMENT="$(EXPERIMENT)" ARGS="$(ARGS)"
+	$(MAKE) train EXPERIMENT="$(EXPERIMENT)" ARGS="$(ARGS)"
+	$(MAKE) evaluate EXPERIMENT="$(EXPERIMENT)" ARGS="$(ARGS)"
+
+build:
+	$(UV) build
+
+# Orchestration dependencies are separate from the ML environment. POSIX only.
+workflow-install:
+	$(UV) venv --python $(AIRFLOW_PYTHON) $(AIRFLOW_ENV)
+	$(UV) pip install --python $(AIRFLOW_ENV)/bin/python --group workflow --constraint "https://raw.githubusercontent.com/apache/airflow/constraints-$(AIRFLOW_VERSION)/constraints-$(AIRFLOW_PYTHON).txt"
+	$(UV) pip install --python $(AIRFLOW_ENV)/bin/python pytest
+
+airflow:
+	$(AIRFLOW_ENV)/bin/airflow standalone
+
+airflow-check:
+	$(AIRFLOW_ENV)/bin/python -m pytest tests/test_airflow.py -m airflow
+
+airflow-trigger:
+	$(AIRFLOW_ENV)/bin/airflow dags trigger arxiv_mrl_research --conf '{"experiment":"$(EXPERIMENT)"}'

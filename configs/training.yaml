@@ -1,0 +1,13 @@
+seed: 42
+deterministic: true
+device: cpu
+batch_size: 64
+epochs: 20
+learning_rate: 0.001
+weight_decay: 0.0001
+num_workers: 0
+loss: cross_entropy
+output_dir: outputs
+checkpoint_metric: macro_f1
+metrics: [accuracy, macro_f1, micro_f1, hierarchical_consistency]
+retrieval_k: [1, 5, 10]

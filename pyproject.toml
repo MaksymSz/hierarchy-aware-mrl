@@ -1,0 +1,47 @@
+[project]
+name = "hierarchy-aware-mrl"
+version = "0.1.0"
+description = "Research scaffold for hierarchical arXiv classification with Matryoshka embeddings"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = ["torch>=2.5,<3", "numpy>=2,<3", "PyYAML>=6,<7"]
+
+[project.scripts]
+arxiv-mrl = "arxiv_mrl.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8,<10", "ruff>=0.11,<1", "mypy>=1.15,<2", "types-PyYAML>=6,<7"]
+# Install in an isolated Linux/WSL environment with upstream constraints.
+workflow = ["apache-airflow==3.1.8", "apache-airflow-providers-standard>=1,<2"]
+
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/arxiv_mrl"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "/src/arxiv_mrl", "/configs", "/dags", "/scripts", "/tests", "/docs", "/notebooks",
+    "/data/**/.gitkeep", "/outputs/**/.gitkeep", "/main.py", "/Makefile",
+    "/README.md", "/pyproject.toml", "/uv.lock", "/.gitignore",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+markers = ["airflow: requires the separate Airflow environment"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+extend-exclude = [".agents", ".airflow-venv", "data", "outputs"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.mypy]
+python_version = "3.12"
+files = ["src/arxiv_mrl"]
+strict = true

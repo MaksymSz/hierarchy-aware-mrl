@@ -1,0 +1,9 @@
+encoder: bigru_attention
+pretrained: false
+token_embedding_dim: 128
+hidden_dim: 256
+num_layers: 1
+dropout: 0.1
+embedding_dim: 512
+matryoshka_dimensions: [32, 64, 128, 256, 512]
+classifier: linear

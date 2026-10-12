@@ -1,0 +1,15 @@
+source: arxiv_oai
+metadata_url: https://oaipmh.arxiv.org/oai
+target_papers: 200000
+raw_dir: data/raw
+interim_dir: data/interim
+processed_dir: data/processed
+taxonomy_file: data/interim/taxonomy.json
+task: primary_category
+text_fields: [title, abstract]
+split_strategy: chronological
+split_ratios: [0.8, 0.1, 0.1]
+date_field: submitted_at
+deduplication: [arxiv_id_without_version, normalized_text_hash]
+max_tokens: 512
+min_token_frequency: 2

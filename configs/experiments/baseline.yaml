@@ -1,0 +1,7 @@
+name: baseline
+representation: fixed
+hierarchy_aware: false
+active_dimensions: [512]
+head_levels: [category]
+dimension_weights: {512: 1.0}
+loss_weights: {category: 1.0, hierarchy: 0.0}
