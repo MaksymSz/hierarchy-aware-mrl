@@ -79,10 +79,10 @@ workflow-install:
 	$(UV) pip install --python $(AIRFLOW_ENV)/bin/python pytest
 
 airflow:
-	$(AIRFLOW_ENV)/bin/airflow standalone
+	PATH="$(CURDIR)/$(AIRFLOW_ENV)/bin:$$PATH" $(AIRFLOW_ENV)/bin/airflow standalone
 
 airflow-check:
 	$(AIRFLOW_ENV)/bin/python -m pytest tests/test_airflow.py -m airflow
 
 airflow-trigger:
-	$(AIRFLOW_ENV)/bin/airflow dags trigger arxiv_mrl_research --conf '{"experiment":"$(EXPERIMENT)"}'
+	PATH="$(CURDIR)/$(AIRFLOW_ENV)/bin:$$PATH" $(AIRFLOW_ENV)/bin/airflow dags trigger arxiv_mrl_research --conf '{"experiment":"$(EXPERIMENT)"}'
