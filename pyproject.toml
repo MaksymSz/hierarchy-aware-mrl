@@ -4,13 +4,24 @@ version = "0.1.0"
 description = "Research scaffold for hierarchical arXiv classification with Matryoshka embeddings"
 readme = "README.md"
 requires-python = ">=3.12"
-dependencies = ["torch>=2.5,<3", "numpy>=2,<3", "PyYAML>=6,<7"]
+dependencies = [
+    "torch>=2.5,<3",
+    "numpy>=2,<3",
+    "PyYAML>=6,<7",
+    "tqdm>=4,<5",
+]
 
 [project.scripts]
 arxiv-mrl = "arxiv_mrl.cli:main"
 
 [dependency-groups]
-dev = ["pytest>=8,<10", "ruff>=0.11,<1", "mypy>=1.15,<2", "types-PyYAML>=6,<7"]
+dev = [
+    "pytest>=8,<10",
+    "ruff>=0.11,<1",
+    "mypy>=1.15,<2",
+    "types-PyYAML>=6,<7",
+    "types-tqdm>=4.70.0.20260906",
+]
 # Install in an isolated Linux/WSL environment with upstream constraints.
 workflow = ["apache-airflow==3.1.8", "apache-airflow-providers-standard>=1,<2"]
 

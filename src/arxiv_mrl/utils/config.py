@@ -138,8 +138,8 @@ def load_config(root: Path, experiment: str = "baseline") -> ProjectConfig:
     _require(e.name == experiment, "Experiment name must match its file")
     _require(d.source == "arxiv_oai", "Only the planned arXiv OAI source is supported")
     _require(
-        _integer(d.target_papers) and 150_000 <= d.target_papers <= 250_000,
-        "target_papers must be between 150000 and 250000",
+        _integer(d.target_papers) and 1_000 <= d.target_papers <= 250_000,
+        "target_papers must be between 1000 and 250000",
     )
     _require(d.task == "primary_category", "Main task must use primary categories")
     _require(d.text_fields == ("title", "abstract"), "Use title and abstract")
