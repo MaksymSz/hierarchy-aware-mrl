@@ -50,8 +50,11 @@ smoke:
 validate:
 	$(UV) run --locked arxiv-mrl validate --experiment "$(EXPERIMENT)" $(ARGS)
 
+TARGET_PAPERS ?=
+STEP ?= all
+
 collect:
-	$(UV) run --locked arxiv-mrl collect --experiment "$(EXPERIMENT)" $(ARGS)
+	$(UV) run --locked arxiv-mrl collect --experiment "$(EXPERIMENT)" $(if $(filter-out 0,$(TARGET_PAPERS)),--target-papers $(TARGET_PAPERS)) $(if $(filter-out all,$(STEP)),--step $(STEP)) $(ARGS)
 
 preprocess:
 	$(UV) run --locked arxiv-mrl preprocess --experiment "$(EXPERIMENT)" $(ARGS)
@@ -64,7 +67,7 @@ evaluate:
 
 # Recursive invocations preserve order even under make -j.
 pipeline:
-	$(MAKE) collect EXPERIMENT="$(EXPERIMENT)" ARGS="$(ARGS)"
+	$(MAKE) collect EXPERIMENT="$(EXPERIMENT)" TARGET_PAPERS="$(TARGET_PAPERS)" ARGS="$(ARGS)"
 	$(MAKE) preprocess EXPERIMENT="$(EXPERIMENT)" ARGS="$(ARGS)"
 	$(MAKE) train EXPERIMENT="$(EXPERIMENT)" ARGS="$(ARGS)"
 	$(MAKE) evaluate EXPERIMENT="$(EXPERIMENT)" ARGS="$(ARGS)"
@@ -79,10 +82,10 @@ workflow-install:
 	$(UV) pip install --python $(AIRFLOW_ENV)/bin/python pytest
 
 airflow:
-	PATH="$(CURDIR)/$(AIRFLOW_ENV)/bin:$$PATH" $(AIRFLOW_ENV)/bin/airflow standalone
+	$(AIRFLOW_ENV)/bin/airflow standalone
 
 airflow-check:
 	$(AIRFLOW_ENV)/bin/python -m pytest tests/test_airflow.py -m airflow
 
 airflow-trigger:
-	PATH="$(CURDIR)/$(AIRFLOW_ENV)/bin:$$PATH" $(AIRFLOW_ENV)/bin/airflow dags trigger arxiv_mrl_research --conf '{"experiment":"$(EXPERIMENT)"}'
+	$(AIRFLOW_ENV)/bin/airflow dags trigger arxiv_mrl_research --conf '{"experiment":"$(EXPERIMENT)", "target_papers": $(if $(TARGET_PAPERS),$(TARGET_PAPERS),0)}'
