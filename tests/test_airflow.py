@@ -33,6 +33,7 @@ def test_manual_dag_stage_dependencies() -> None:
         "chronological_split",
         "fit_vocabulary",
         "fit_label_maps",
+        "cache_tensors",
         "train",
         "evaluate",
     }
@@ -48,7 +49,13 @@ def test_manual_dag_stage_dependencies() -> None:
         assert dag.get_task(task_id).downstream_task_ids == {"merge_manifests"}
 
     prep_grp = dag.task_group.children["preprocessing"]
-    for prep_task in ("deduplicate", "chronological_split", "fit_vocabulary", "fit_label_maps"):
+    for prep_task in (
+        "deduplicate",
+        "chronological_split",
+        "fit_vocabulary",
+        "fit_label_maps",
+        "cache_tensors",
+    ):
         assert prep_task in prep_grp.children
 
     assert dag.get_task("merge_manifests").downstream_task_ids == {"deduplicate"}
@@ -57,8 +64,9 @@ def test_manual_dag_stage_dependencies() -> None:
         "fit_vocabulary",
         "fit_label_maps",
     }
-    assert dag.get_task("fit_vocabulary").downstream_task_ids == {"train"}
-    assert dag.get_task("fit_label_maps").downstream_task_ids == {"train"}
+    assert dag.get_task("fit_vocabulary").downstream_task_ids == {"cache_tensors"}
+    assert dag.get_task("fit_label_maps").downstream_task_ids == {"cache_tensors"}
+    assert dag.get_task("cache_tensors").downstream_task_ids == {"train"}
     assert dag.get_task("train").downstream_task_ids == {"evaluate"}
     assert dag.get_task("evaluate").downstream_task_ids == set()
 

@@ -39,7 +39,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument(
         "--step",
-        choices=("all", "harvest", "clean", "manifest", "dedup", "split", "vocab", "labels"),
+        choices=(
+            "all",
+            "harvest",
+            "clean",
+            "manifest",
+            "dedup",
+            "split",
+            "vocab",
+            "labels",
+            "tensors",
+        ),
         default="all",
         help="Granular collection or preprocessing step to execute (for pipeline visualization)",
     )

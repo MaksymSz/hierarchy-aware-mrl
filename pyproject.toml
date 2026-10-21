@@ -10,6 +10,7 @@ dependencies = [
     "PyYAML>=6,<7",
     "tqdm>=4,<5",
     "pandas>=2,<3",
+    "nltk>=3,<4",
 ]
 
 [project.scripts]
@@ -58,3 +59,7 @@ select = ["E", "F", "I", "B", "UP"]
 python_version = "3.12"
 files = ["src/arxiv_mrl"]
 strict = true
+
+[[tool.mypy.overrides]]
+module = ["nltk.*", "nltk"]
+ignore_missing_imports = true
