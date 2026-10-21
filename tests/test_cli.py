@@ -17,7 +17,7 @@ def test_cli_validation_does_not_execute_stage(
     assert {path.name for path in tmp_path.iterdir()} == {"configs"}
 
 
-@pytest.mark.parametrize("stage", ["preprocess", "train", "evaluate"])
+@pytest.mark.parametrize("stage", ["train", "evaluate"])
 def test_cli_unimplemented_stage_is_failure(stage: str) -> None:
     with pytest.raises(NotImplementedError):
         main([stage, "--root", str(ROOT)])

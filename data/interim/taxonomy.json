@@ -1,0 +1,838 @@
+{
+  "source": "https://arxiv.org/category_taxonomy",
+  "version": "2026-10-21",
+  "nodes": [
+    {
+      "id": "g:cs",
+      "level": "group",
+      "parent": null
+    },
+    {
+      "id": "g:econ",
+      "level": "group",
+      "parent": null
+    },
+    {
+      "id": "g:eess",
+      "level": "group",
+      "parent": null
+    },
+    {
+      "id": "g:math",
+      "level": "group",
+      "parent": null
+    },
+    {
+      "id": "g:physics",
+      "level": "group",
+      "parent": null
+    },
+    {
+      "id": "g:q-bio",
+      "level": "group",
+      "parent": null
+    },
+    {
+      "id": "g:q-fin",
+      "level": "group",
+      "parent": null
+    },
+    {
+      "id": "g:stat",
+      "level": "group",
+      "parent": null
+    },
+    {
+      "id": "a:astro-ph",
+      "level": "archive",
+      "parent": "g:physics"
+    },
+    {
+      "id": "a:cond-mat",
+      "level": "archive",
+      "parent": "g:physics"
+    },
+    {
+      "id": "a:nlin",
+      "level": "archive",
+      "parent": "g:physics"
+    },
+    {
+      "id": "a:physics",
+      "level": "archive",
+      "parent": "g:physics"
+    },
+    {
+      "id": "cs.AI",
+      "level": "category",
+      "parent": "g:cs"
+    },
+    {
+      "id": "cs.AR",
+      "level": "category",
+      "parent": "g:cs"
+    },
+    {
+      "id": "cs.CC",
+      "level": "category",
+      "parent": "g:cs"
+    },
+    {
+      "id": "cs.CE",
+      "level": "category",
+      "parent": "g:cs"
+    },
+    {
+      "id": "cs.CG",
+      "level": "category",
+      "parent": "g:cs"
+    },
+    {
+      "id": "cs.CL",
+      "level": "category",
+      "parent": "g:cs"
+    },
+    {
+      "id": "cs.CR",
+      "level": "category",
+      "parent": "g:cs"
+    },
+    {
+      "id": "cs.CV",
+      "level": "category",
+      "parent": "g:cs"
+    },
+    {
+      "id": "cs.CY",
+      "level": "category",
+      "parent": "g:cs"
+    },
+    {
+      "id": "cs.DB",
+      "level": "category",
+      "parent": "g:cs"
+    },
+    {
+      "id": "cs.DC",
+      "level": "category",
+      "parent": "g:cs"
+    },
+    {
+      "id": "cs.DL",
+      "level": "category",
+      "parent": "g:cs"
+    },
+    {
+      "id": "cs.DM",
+      "level": "category",
+      "parent": "g:cs"
+    },
+    {
+      "id": "cs.DS",
+      "level": "category",
+      "parent": "g:cs"
+    },
+    {
+      "id": "cs.ET",
+      "level": "category",
+      "parent": "g:cs"
+    },
+    {
+      "id": "cs.FL",
+      "level": "category",
+      "parent": "g:cs"
+    },
+    {
+      "id": "cs.GL",
+      "level": "category",
+      "parent": "g:cs"
+    },
+    {
+      "id": "cs.GR",
+      "level": "category",
+      "parent": "g:cs"
+    },
+    {
+      "id": "cs.GT",
+      "level": "category",
+      "parent": "g:cs"
+    },
+    {
+      "id": "cs.HC",
+      "level": "category",
+      "parent": "g:cs"
+    },
+    {
+      "id": "cs.IR",
+      "level": "category",
+      "parent": "g:cs"
+    },
+    {
+      "id": "cs.IT",
+      "level": "category",
+      "parent": "g:cs"
+    },
+    {
+      "id": "cs.LG",
+      "level": "category",
+      "parent": "g:cs"
+    },
+    {
+      "id": "cs.LO",
+      "level": "category",
+      "parent": "g:cs"
+    },
+    {
+      "id": "cs.MA",
+      "level": "category",
+      "parent": "g:cs"
+    },
+    {
+      "id": "cs.MM",
+      "level": "category",
+      "parent": "g:cs"
+    },
+    {
+      "id": "cs.MS",
+      "level": "category",
+      "parent": "g:cs"
+    },
+    {
+      "id": "cs.NE",
+      "level": "category",
+      "parent": "g:cs"
+    },
+    {
+      "id": "cs.NI",
+      "level": "category",
+      "parent": "g:cs"
+    },
+    {
+      "id": "cs.OH",
+      "level": "category",
+      "parent": "g:cs"
+    },
+    {
+      "id": "cs.OS",
+      "level": "category",
+      "parent": "g:cs"
+    },
+    {
+      "id": "cs.PF",
+      "level": "category",
+      "parent": "g:cs"
+    },
+    {
+      "id": "cs.PL",
+      "level": "category",
+      "parent": "g:cs"
+    },
+    {
+      "id": "cs.RO",
+      "level": "category",
+      "parent": "g:cs"
+    },
+    {
+      "id": "cs.SC",
+      "level": "category",
+      "parent": "g:cs"
+    },
+    {
+      "id": "cs.SD",
+      "level": "category",
+      "parent": "g:cs"
+    },
+    {
+      "id": "cs.SE",
+      "level": "category",
+      "parent": "g:cs"
+    },
+    {
+      "id": "cs.SI",
+      "level": "category",
+      "parent": "g:cs"
+    },
+    {
+      "id": "econ.EM",
+      "level": "category",
+      "parent": "g:econ"
+    },
+    {
+      "id": "econ.GN",
+      "level": "category",
+      "parent": "g:econ"
+    },
+    {
+      "id": "econ.TH",
+      "level": "category",
+      "parent": "g:econ"
+    },
+    {
+      "id": "eess.AS",
+      "level": "category",
+      "parent": "g:eess"
+    },
+    {
+      "id": "eess.IV",
+      "level": "category",
+      "parent": "g:eess"
+    },
+    {
+      "id": "eess.SP",
+      "level": "category",
+      "parent": "g:eess"
+    },
+    {
+      "id": "eess.SY",
+      "level": "category",
+      "parent": "g:eess"
+    },
+    {
+      "id": "math.AC",
+      "level": "category",
+      "parent": "g:math"
+    },
+    {
+      "id": "math.AG",
+      "level": "category",
+      "parent": "g:math"
+    },
+    {
+      "id": "math.AP",
+      "level": "category",
+      "parent": "g:math"
+    },
+    {
+      "id": "math.AT",
+      "level": "category",
+      "parent": "g:math"
+    },
+    {
+      "id": "math.CA",
+      "level": "category",
+      "parent": "g:math"
+    },
+    {
+      "id": "math.CO",
+      "level": "category",
+      "parent": "g:math"
+    },
+    {
+      "id": "math.CT",
+      "level": "category",
+      "parent": "g:math"
+    },
+    {
+      "id": "math.CV",
+      "level": "category",
+      "parent": "g:math"
+    },
+    {
+      "id": "math.DG",
+      "level": "category",
+      "parent": "g:math"
+    },
+    {
+      "id": "math.DS",
+      "level": "category",
+      "parent": "g:math"
+    },
+    {
+      "id": "math.FA",
+      "level": "category",
+      "parent": "g:math"
+    },
+    {
+      "id": "math.GM",
+      "level": "category",
+      "parent": "g:math"
+    },
+    {
+      "id": "math.GN",
+      "level": "category",
+      "parent": "g:math"
+    },
+    {
+      "id": "math.GR",
+      "level": "category",
+      "parent": "g:math"
+    },
+    {
+      "id": "math.GT",
+      "level": "category",
+      "parent": "g:math"
+    },
+    {
+      "id": "math.HO",
+      "level": "category",
+      "parent": "g:math"
+    },
+    {
+      "id": "math.KT",
+      "level": "category",
+      "parent": "g:math"
+    },
+    {
+      "id": "math.LO",
+      "level": "category",
+      "parent": "g:math"
+    },
+    {
+      "id": "math.MG",
+      "level": "category",
+      "parent": "g:math"
+    },
+    {
+      "id": "math.NA",
+      "level": "category",
+      "parent": "g:math"
+    },
+    {
+      "id": "math.NT",
+      "level": "category",
+      "parent": "g:math"
+    },
+    {
+      "id": "math.OA",
+      "level": "category",
+      "parent": "g:math"
+    },
+    {
+      "id": "math.OC",
+      "level": "category",
+      "parent": "g:math"
+    },
+    {
+      "id": "math.PR",
+      "level": "category",
+      "parent": "g:math"
+    },
+    {
+      "id": "math.QA",
+      "level": "category",
+      "parent": "g:math"
+    },
+    {
+      "id": "math.RA",
+      "level": "category",
+      "parent": "g:math"
+    },
+    {
+      "id": "math.RT",
+      "level": "category",
+      "parent": "g:math"
+    },
+    {
+      "id": "math.SG",
+      "level": "category",
+      "parent": "g:math"
+    },
+    {
+      "id": "math.SP",
+      "level": "category",
+      "parent": "g:math"
+    },
+    {
+      "id": "math.ST",
+      "level": "category",
+      "parent": "g:math"
+    },
+    {
+      "id": "astro-ph.CO",
+      "level": "category",
+      "parent": "a:astro-ph"
+    },
+    {
+      "id": "astro-ph.EP",
+      "level": "category",
+      "parent": "a:astro-ph"
+    },
+    {
+      "id": "astro-ph.GA",
+      "level": "category",
+      "parent": "a:astro-ph"
+    },
+    {
+      "id": "astro-ph.HE",
+      "level": "category",
+      "parent": "a:astro-ph"
+    },
+    {
+      "id": "astro-ph.IM",
+      "level": "category",
+      "parent": "a:astro-ph"
+    },
+    {
+      "id": "astro-ph.SR",
+      "level": "category",
+      "parent": "a:astro-ph"
+    },
+    {
+      "id": "cond-mat.dis-nn",
+      "level": "category",
+      "parent": "a:cond-mat"
+    },
+    {
+      "id": "cond-mat.mes-hall",
+      "level": "category",
+      "parent": "a:cond-mat"
+    },
+    {
+      "id": "cond-mat.mtrl-sci",
+      "level": "category",
+      "parent": "a:cond-mat"
+    },
+    {
+      "id": "cond-mat.other",
+      "level": "category",
+      "parent": "a:cond-mat"
+    },
+    {
+      "id": "cond-mat.quant-gas",
+      "level": "category",
+      "parent": "a:cond-mat"
+    },
+    {
+      "id": "cond-mat.soft",
+      "level": "category",
+      "parent": "a:cond-mat"
+    },
+    {
+      "id": "cond-mat.stat-mech",
+      "level": "category",
+      "parent": "a:cond-mat"
+    },
+    {
+      "id": "cond-mat.str-el",
+      "level": "category",
+      "parent": "a:cond-mat"
+    },
+    {
+      "id": "cond-mat.supr-con",
+      "level": "category",
+      "parent": "a:cond-mat"
+    },
+    {
+      "id": "gr-qc",
+      "level": "category",
+      "parent": "g:physics"
+    },
+    {
+      "id": "hep-ex",
+      "level": "category",
+      "parent": "g:physics"
+    },
+    {
+      "id": "hep-lat",
+      "level": "category",
+      "parent": "g:physics"
+    },
+    {
+      "id": "hep-ph",
+      "level": "category",
+      "parent": "g:physics"
+    },
+    {
+      "id": "hep-th",
+      "level": "category",
+      "parent": "g:physics"
+    },
+    {
+      "id": "math-ph",
+      "level": "category",
+      "parent": "g:physics"
+    },
+    {
+      "id": "nlin.AO",
+      "level": "category",
+      "parent": "a:nlin"
+    },
+    {
+      "id": "nlin.CD",
+      "level": "category",
+      "parent": "a:nlin"
+    },
+    {
+      "id": "nlin.CG",
+      "level": "category",
+      "parent": "a:nlin"
+    },
+    {
+      "id": "nlin.PS",
+      "level": "category",
+      "parent": "a:nlin"
+    },
+    {
+      "id": "nlin.SI",
+      "level": "category",
+      "parent": "a:nlin"
+    },
+    {
+      "id": "nucl-ex",
+      "level": "category",
+      "parent": "g:physics"
+    },
+    {
+      "id": "nucl-th",
+      "level": "category",
+      "parent": "g:physics"
+    },
+    {
+      "id": "physics.acc-ph",
+      "level": "category",
+      "parent": "a:physics"
+    },
+    {
+      "id": "physics.ao-ph",
+      "level": "category",
+      "parent": "a:physics"
+    },
+    {
+      "id": "physics.app-ph",
+      "level": "category",
+      "parent": "a:physics"
+    },
+    {
+      "id": "physics.atm-clus",
+      "level": "category",
+      "parent": "a:physics"
+    },
+    {
+      "id": "physics.atom-ph",
+      "level": "category",
+      "parent": "a:physics"
+    },
+    {
+      "id": "physics.bio-ph",
+      "level": "category",
+      "parent": "a:physics"
+    },
+    {
+      "id": "physics.chem-ph",
+      "level": "category",
+      "parent": "a:physics"
+    },
+    {
+      "id": "physics.class-ph",
+      "level": "category",
+      "parent": "a:physics"
+    },
+    {
+      "id": "physics.comp-ph",
+      "level": "category",
+      "parent": "a:physics"
+    },
+    {
+      "id": "physics.data-an",
+      "level": "category",
+      "parent": "a:physics"
+    },
+    {
+      "id": "physics.ed-ph",
+      "level": "category",
+      "parent": "a:physics"
+    },
+    {
+      "id": "physics.flu-dyn",
+      "level": "category",
+      "parent": "a:physics"
+    },
+    {
+      "id": "physics.gen-ph",
+      "level": "category",
+      "parent": "a:physics"
+    },
+    {
+      "id": "physics.geo-ph",
+      "level": "category",
+      "parent": "a:physics"
+    },
+    {
+      "id": "physics.hist-ph",
+      "level": "category",
+      "parent": "a:physics"
+    },
+    {
+      "id": "physics.ins-det",
+      "level": "category",
+      "parent": "a:physics"
+    },
+    {
+      "id": "physics.med-ph",
+      "level": "category",
+      "parent": "a:physics"
+    },
+    {
+      "id": "physics.optics",
+      "level": "category",
+      "parent": "a:physics"
+    },
+    {
+      "id": "physics.plasm-ph",
+      "level": "category",
+      "parent": "a:physics"
+    },
+    {
+      "id": "physics.pop-ph",
+      "level": "category",
+      "parent": "a:physics"
+    },
+    {
+      "id": "physics.soc-ph",
+      "level": "category",
+      "parent": "a:physics"
+    },
+    {
+      "id": "physics.space-ph",
+      "level": "category",
+      "parent": "a:physics"
+    },
+    {
+      "id": "quant-ph",
+      "level": "category",
+      "parent": "g:physics"
+    },
+    {
+      "id": "q-bio.BM",
+      "level": "category",
+      "parent": "g:q-bio"
+    },
+    {
+      "id": "q-bio.CB",
+      "level": "category",
+      "parent": "g:q-bio"
+    },
+    {
+      "id": "q-bio.GN",
+      "level": "category",
+      "parent": "g:q-bio"
+    },
+    {
+      "id": "q-bio.MN",
+      "level": "category",
+      "parent": "g:q-bio"
+    },
+    {
+      "id": "q-bio.NC",
+      "level": "category",
+      "parent": "g:q-bio"
+    },
+    {
+      "id": "q-bio.OT",
+      "level": "category",
+      "parent": "g:q-bio"
+    },
+    {
+      "id": "q-bio.PE",
+      "level": "category",
+      "parent": "g:q-bio"
+    },
+    {
+      "id": "q-bio.QM",
+      "level": "category",
+      "parent": "g:q-bio"
+    },
+    {
+      "id": "q-bio.SC",
+      "level": "category",
+      "parent": "g:q-bio"
+    },
+    {
+      "id": "q-bio.TO",
+      "level": "category",
+      "parent": "g:q-bio"
+    },
+    {
+      "id": "q-fin.CP",
+      "level": "category",
+      "parent": "g:q-fin"
+    },
+    {
+      "id": "q-fin.GN",
+      "level": "category",
+      "parent": "g:q-fin"
+    },
+    {
+      "id": "q-fin.MF",
+      "level": "category",
+      "parent": "g:q-fin"
+    },
+    {
+      "id": "q-fin.PM",
+      "level": "category",
+      "parent": "g:q-fin"
+    },
+    {
+      "id": "q-fin.PR",
+      "level": "category",
+      "parent": "g:q-fin"
+    },
+    {
+      "id": "q-fin.RM",
+      "level": "category",
+      "parent": "g:q-fin"
+    },
+    {
+      "id": "q-fin.ST",
+      "level": "category",
+      "parent": "g:q-fin"
+    },
+    {
+      "id": "q-fin.TR",
+      "level": "category",
+      "parent": "g:q-fin"
+    },
+    {
+      "id": "stat.AP",
+      "level": "category",
+      "parent": "g:stat"
+    },
+    {
+      "id": "stat.CO",
+      "level": "category",
+      "parent": "g:stat"
+    },
+    {
+      "id": "stat.ME",
+      "level": "category",
+      "parent": "g:stat"
+    },
+    {
+      "id": "stat.ML",
+      "level": "category",
+      "parent": "g:stat"
+    },
+    {
+      "id": "stat.OT",
+      "level": "category",
+      "parent": "g:stat"
+    }
+  ],
+  "aliases": [
+    {
+      "from": "cs.NA",
+      "to": "math.NA"
+    },
+    {
+      "from": "cs.SY",
+      "to": "eess.SY"
+    },
+    {
+      "from": "math.IT",
+      "to": "cs.IT"
+    },
+    {
+      "from": "math.MP",
+      "to": "math-ph"
+    },
+    {
+      "from": "q-fin.EC",
+      "to": "econ.GN"
+    },
+    {
+      "from": "stat.TH",
+      "to": "math.ST"
+    }
+  ],
+  "retired": []
+}

@@ -39,9 +39,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument(
         "--step",
-        choices=("all", "harvest", "clean", "manifest"),
+        choices=("all", "harvest", "clean", "manifest", "dedup", "split", "vocab", "labels"),
         default="all",
-        help="Granular ingestion step to execute (for pipeline visualization)",
+        help="Granular collection or preprocessing step to execute (for pipeline visualization)",
     )
     parser.add_argument(
         "--domain",
@@ -97,7 +97,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             parser.error("--domains is required for the 'merge' stage")
         merge_manifests(data_config, root, domains)
     elif args.stage == "preprocess":
-        preprocess(data_config, root)
+        preprocess(data_config, root, step=args.step)
     elif args.stage == "train":
         Trainer(config).fit(root)
     elif args.stage == "evaluate":
