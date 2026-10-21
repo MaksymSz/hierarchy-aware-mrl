@@ -1,4 +1,4 @@
-"""Manual research DAG with granular ingestion task group and dynamic limits."""
+"""Manual research DAG with per-domain harvest fan-out and post-merge step."""
 
 from datetime import UTC, datetime
 from pathlib import Path
@@ -8,74 +8,90 @@ from airflow.sdk import DAG, Param, TaskGroup
 
 ROOT = Path(__file__).resolve().parents[1]
 
+
+_DOMAIN_EXAMPLES = "cs, math, physics, ..."
+
 with DAG(
     dag_id="arxiv_mrl_research",
-    description="Collect (harvest -> clean -> manifest) -> preprocess -> train -> evaluate",
+    description=("Per-domain harvest (fan-out) → merge → preprocess → train → evaluate"),
     start_date=datetime(2026, 1, 1, tzinfo=UTC),
     schedule=None,
     catchup=False,
     max_active_runs=1,
     default_args={"retries": 0},
     params={
-        "experiment": Param("baseline", type="string", pattern="^[A-Za-z0-9][A-Za-z0-9_-]*$"),
-        "target_papers": Param(
+        "experiment": Param(
+            "baseline",
+            type="string",
+            pattern="^[A-Za-z0-9][A-Za-z0-9_-]*$",
+            description="Experiment config name (configs/experiments/<name>.yaml)",
+        ),
+        "target_papers_per_domain": Param(
             0,
             type="integer",
-            description="Target number of papers to ingest (0 uses default from config)",
+            description=(
+                "Papers to fetch per domain (0 = use config default). "
+                "Total corpus size will be ≤ N_domains × this value after dedup."
+            ),
+        ),
+        "domains": Param(
+            ["cs", "math"],
+            type=["array", "null"],
+            description=(
+                f"List of arXiv domain keys to harvest in parallel. "
+                f"Available: {_DOMAIN_EXAMPLES}. "
+                "Pass null or [] to harvest all arXiv (no set filter, single job)."
+            ),
         ),
     },
     tags=["arxiv", "research", "mrl"],
 ) as dag:
-    with TaskGroup(
-        "ingestion_and_cleaning", tooltip="Harvest, clean, and index arXiv records"
-    ) as ingestion_group:
-        harvest_cmd = (
-            'make collect STEP=harvest EXPERIMENT="$MRL_EXPERIMENT" '
-            'TARGET_PAPERS="$MRL_TARGET_PAPERS"'
-        )
-        clean_cmd = (
-            'make collect STEP=clean EXPERIMENT="$MRL_EXPERIMENT" '
-            'TARGET_PAPERS="$MRL_TARGET_PAPERS"'
-        )
-        manifest_cmd = (
-            'make collect STEP=manifest EXPERIMENT="$MRL_EXPERIMENT" '
-            'TARGET_PAPERS="$MRL_TARGET_PAPERS"'
-        )
+    DEFAULT_DOMAINS = ["cs", "math", "physics", "stat", "eess", "q-bio", "q-fin", "econ"]
 
-        harvest = BashOperator(
-            task_id="harvest_raw_pages",
-            bash_command=harvest_cmd,
-            cwd=str(ROOT),
-            env={
-                "MRL_EXPERIMENT": "{{ params.experiment }}",
-                "MRL_TARGET_PAPERS": "{{ params.target_papers }}",
-            },
-            append_env=True,
-            skip_on_exit_code=None,
-        )
-        clean = BashOperator(
-            task_id="clean_and_extract",
-            bash_command=clean_cmd,
-            cwd=str(ROOT),
-            env={
-                "MRL_EXPERIMENT": "{{ params.experiment }}",
-                "MRL_TARGET_PAPERS": "{{ params.target_papers }}",
-            },
-            append_env=True,
-            skip_on_exit_code=None,
-        )
-        manifest = BashOperator(
-            task_id="build_manifest",
-            bash_command=manifest_cmd,
-            cwd=str(ROOT),
-            env={
-                "MRL_EXPERIMENT": "{{ params.experiment }}",
-                "MRL_TARGET_PAPERS": "{{ params.target_papers }}",
-            },
-            append_env=True,
-            skip_on_exit_code=None,
-        )
-        harvest >> clean >> manifest
+    with TaskGroup(
+        "ingest",
+        tooltip="Parallel ingestion across arXiv domains",
+        prefix_group_id=False,
+    ) as ingest_group:
+        ingest_tasks = [
+            BashOperator(
+                task_id=f"ingest_{domain.replace('.', '_').replace('-', '_')}",
+                bash_command=(
+                    "make collect"
+                    ' EXPERIMENT="$MRL_EXPERIMENT"'
+                    ' TARGET_PAPERS="$MRL_TARGET_PAPERS"'
+                    ' DOMAIN="$MRL_DOMAIN"'
+                ),
+                cwd=str(ROOT),
+                env={
+                    "MRL_EXPERIMENT": "{{ params.experiment }}",
+                    "MRL_TARGET_PAPERS": "{{ params.target_papers_per_domain }}",
+                    "MRL_DOMAIN": domain,
+                },
+                append_env=True,
+                skip_on_exit_code=None,
+            )
+            for domain in DEFAULT_DOMAINS
+        ]
+
+    merge = BashOperator(
+        task_id="merge_manifests",
+        bash_command=('make merge EXPERIMENT="$MRL_EXPERIMENT" DOMAINS="$MRL_DOMAINS"'),
+        cwd=str(ROOT),
+        env={
+            "MRL_EXPERIMENT": "{{ params.experiment }}",
+            "MRL_DOMAINS": (
+                "{% set dom = params.domains %}"
+                "{% if dom %}{{ dom | join(' ') }}{% else %}"
+                + " ".join(DEFAULT_DOMAINS)
+                + "{% endif %}"
+            ),
+        },
+        append_env=True,
+        skip_on_exit_code=None,
+    )
+
+    ingest_group >> merge
 
     downstream_stages = [
         BashOperator(
@@ -89,6 +105,6 @@ with DAG(
         for stage in ("preprocess", "train", "evaluate")
     ]
 
-    ingestion_group >> downstream_stages[0]
+    merge >> downstream_stages[0]
     for upstream, downstream in zip(downstream_stages, downstream_stages[1:], strict=False):
         upstream >> downstream

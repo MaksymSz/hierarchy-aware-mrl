@@ -8,7 +8,8 @@ from pathlib import Path
 
 import yaml
 
-from arxiv_mrl.data.collector import ArxivCollector
+from arxiv_mrl.data.collector import ArxivCollector, merge_manifests
+from arxiv_mrl.data.domains import AVAILABLE_DOMAINS
 from arxiv_mrl.data.preprocessing import preprocess
 from arxiv_mrl.evaluation.evaluator import evaluate
 from arxiv_mrl.training.trainer import Trainer
@@ -18,7 +19,10 @@ from arxiv_mrl.utils.logging import configure_logging
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="arXiv MRL research pipeline scaffold")
-    parser.add_argument("stage", choices=("validate", "collect", "preprocess", "train", "evaluate"))
+    parser.add_argument(
+        "stage",
+        choices=("validate", "collect", "merge", "preprocess", "train", "evaluate"),
+    )
     parser.add_argument(
         "--root", type=Path, default=Path.cwd(), help="Repository root with configs/"
     )
@@ -38,6 +42,23 @@ def main(argv: Sequence[str] | None = None) -> int:
         choices=("all", "harvest", "clean", "manifest"),
         default="all",
         help="Granular ingestion step to execute (for pipeline visualization)",
+    )
+    parser.add_argument(
+        "--domain",
+        metavar="DOMAIN",
+        default=None,
+        help=(
+            "arXiv domain to harvest (e.g. cs, math, physics, cs.LG).  "
+            "When set, data is stored in domain-scoped subdirectories.  "
+            f"Available domains: {', '.join(AVAILABLE_DOMAINS)}"
+        ),
+    )
+    parser.add_argument(
+        "--domains",
+        metavar="DOMAIN",
+        nargs="+",
+        default=None,
+        help="List of domains to merge (used with the 'merge' stage).",
     )
     args = parser.parse_args(argv)
     root = args.root.resolve()
@@ -64,7 +85,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         "Requested stage=%s experiment=%s", args.stage, args.experiment
     )
     if args.stage == "collect":
-        ArxivCollector(data_config).collect(root, target_papers=args.target_papers, step=args.step)
+        ArxivCollector(data_config).collect(
+            root,
+            target_papers=args.target_papers,
+            step=args.step,
+            domain=args.domain,
+        )
+    elif args.stage == "merge":
+        domains = args.domains
+        if not domains:
+            parser.error("--domains is required for the 'merge' stage")
+        merge_manifests(data_config, root, domains)
     elif args.stage == "preprocess":
         preprocess(data_config, root)
     elif args.stage == "train":

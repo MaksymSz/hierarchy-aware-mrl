@@ -141,14 +141,14 @@ def test_collect_writes_manifest_records_and_provenance(tmp_path: Path) -> None:
     assert record_data["arxiv_id"] == "2301.00001v2"
     assert record_data["submitted_at"] == "2023-01-01"
 
-    prov_file = tmp_path / "data/raw/provenance.json"
+    prov_file = tmp_path / "data/raw/provenance_all.json"
     assert prov_file.is_file()
     prov_data = json.loads(prov_file.read_text(encoding="utf-8"))
     assert prov_data["source"] == "arxiv_oai"
     assert prov_data["total_records"] == 2
     assert "fetched_at_utc" in prov_data
 
-    pages = list((tmp_path / "data/raw/pages").glob("*.xml"))
+    pages = list((tmp_path / "data/raw/pages/all").glob("*.xml"))
     assert len(pages) == 1
 
     logs = list((tmp_path / "logs/collect").glob("*.log"))
@@ -166,7 +166,7 @@ def test_collect_resumption_and_idempotence(tmp_path: Path) -> None:
     with patch.object(collector_first, "_fetch_page", return_value=SAMPLE_OAI_XML):
         collector_first.collect(tmp_path)
 
-    token_file = tmp_path / "data/raw/resumption_token.txt"
+    token_file = tmp_path / "data/raw/resumption_token_all.txt"
     assert token_file.is_file()
     assert token_file.read_text(encoding="utf-8").strip() == "token_page_2"
 
@@ -175,7 +175,7 @@ def test_collect_resumption_and_idempotence(tmp_path: Path) -> None:
     with patch.object(collector, "_fetch_page", mock_fetch):
         manifest_path = collector.collect(tmp_path)
 
-    mock_fetch.assert_called_with("token_page_2")
+    mock_fetch.assert_called_with("token_page_2", oai_set=None)
 
     lines = manifest_path.read_text(encoding="utf-8").strip().splitlines()
     assert len(lines) == 3
@@ -197,13 +197,13 @@ def test_collect_steps_granular(tmp_path: Path) -> None:
     with patch.object(collector, "_fetch_page", return_value=SAMPLE_OAI_XML):
         # Step 1: harvest
         collector.collect(tmp_path, step="harvest")
-        pages = list((tmp_path / "data/raw/pages").glob("*.xml"))
+        pages = list((tmp_path / "data/raw/pages/all").glob("*.xml"))
         assert len(pages) == 1
-        assert len(list((tmp_path / "data/raw/records").glob("**/*.json"))) == 0
+        assert len(list((tmp_path / "data/raw/records/all").glob("**/*.json"))) == 0
 
         # Step 2: clean
         collector.collect(tmp_path, step="clean")
-        records = list((tmp_path / "data/raw/records").glob("**/*.json"))
+        records = list((tmp_path / "data/raw/records/all").glob("**/*.json"))
         assert len(records) == 2
         assert not (tmp_path / "data/raw/manifest.jsonl").exists()
 
