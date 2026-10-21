@@ -93,6 +93,41 @@ with DAG(
 
     ingest_group >> merge
 
+    with TaskGroup(
+        "preprocessing",
+        tooltip="Deduplication, chronological split, vocabulary, and label maps",
+        prefix_group_id=False,
+    ) as preprocess_group:
+        _prep_env = {"MRL_EXPERIMENT": "{{ params.experiment }}"}
+        _prep_common = {
+            "cwd": str(ROOT),
+            "env": _prep_env,
+            "append_env": True,
+            "skip_on_exit_code": None,
+        }
+
+        t_dedup = BashOperator(
+            task_id="deduplicate",
+            bash_command='make preprocess STEP=dedup EXPERIMENT="$MRL_EXPERIMENT"',
+            **_prep_common,
+        )
+        t_split = BashOperator(
+            task_id="chronological_split",
+            bash_command='make preprocess STEP=split EXPERIMENT="$MRL_EXPERIMENT"',
+            **_prep_common,
+        )
+        t_vocab = BashOperator(
+            task_id="fit_vocabulary",
+            bash_command='make preprocess STEP=vocab EXPERIMENT="$MRL_EXPERIMENT"',
+            **_prep_common,
+        )
+        t_labels = BashOperator(
+            task_id="fit_label_maps",
+            bash_command='make preprocess STEP=labels EXPERIMENT="$MRL_EXPERIMENT"',
+            **_prep_common,
+        )
+        t_dedup >> t_split >> [t_vocab, t_labels]
+
     downstream_stages = [
         BashOperator(
             task_id=stage,
@@ -102,9 +137,9 @@ with DAG(
             append_env=True,
             skip_on_exit_code=None,
         )
-        for stage in ("preprocess", "train", "evaluate")
+        for stage in ("train", "evaluate")
     ]
 
-    merge >> downstream_stages[0]
+    merge >> preprocess_group >> downstream_stages[0]
     for upstream, downstream in zip(downstream_stages, downstream_stages[1:], strict=False):
         upstream >> downstream

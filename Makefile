@@ -64,7 +64,7 @@ merge:
 	$(UV) run --locked arxiv-mrl merge --experiment "$(EXPERIMENT)" $(if $(DOMAINS),--domains $(DOMAINS)) $(ARGS)
 
 preprocess:
-	$(UV) run --locked arxiv-mrl preprocess --experiment "$(EXPERIMENT)" $(ARGS)
+	$(UV) run --locked arxiv-mrl preprocess --experiment "$(EXPERIMENT)" $(if $(filter-out all,$(STEP)),--step $(STEP)) $(ARGS)
 
 train:
 	$(UV) run --locked arxiv-mrl train --experiment "$(EXPERIMENT)" $(ARGS)

@@ -19,6 +19,7 @@ dist/
 data/**
 !data/**/
 !data/**/.gitkeep
+!data/interim/taxonomy.json
 outputs/**
 !outputs/**/
 !outputs/**/.gitkeep
