@@ -126,7 +126,12 @@ with DAG(
             bash_command='make preprocess STEP=labels EXPERIMENT="$MRL_EXPERIMENT"',
             **_prep_common,
         )
-        t_dedup >> t_split >> [t_vocab, t_labels]
+        t_tensors = BashOperator(
+            task_id="cache_tensors",
+            bash_command='make preprocess STEP=tensors EXPERIMENT="$MRL_EXPERIMENT"',
+            **_prep_common,
+        )
+        t_dedup >> t_split >> [t_vocab, t_labels] >> t_tensors
 
     downstream_stages = [
         BashOperator(

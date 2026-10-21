@@ -13,16 +13,11 @@ import pandas as pd
 from tqdm import tqdm
 
 from arxiv_mrl.data.collector import canonicalize_arxiv_id, clean_text
-from arxiv_mrl.data.dataset import PaperRecord
+from arxiv_mrl.data.dataset import PaperRecord, compose_text
 from arxiv_mrl.data.taxonomy import Taxonomy
 from arxiv_mrl.utils.config import DataConfig
 
 logger = logging.getLogger(__name__)
-
-
-def compose_text(paper: PaperRecord) -> str:
-    """Normalize whitespace independently, preserve case, then join title and abstract."""
-    return f"{' '.join(paper.title.split())}\n\n{' '.join(paper.abstract.split())}"
 
 
 def deduplicate_records(
@@ -356,6 +351,20 @@ def preprocess(
         fit_label_maps(df, tax, label_maps_path)
         return label_maps_path
 
+    elif step == "tensors":
+        from arxiv_mrl.data.dataset import build_tensor_cache
+
+        df = _ensure_split()
+        if not vocab_path.exists():
+            fit_vocabulary(df, config.min_token_frequency, vocab_path)
+        if not label_maps_path.exists():
+            if not taxonomy_path.exists():
+                raise FileNotFoundError(f"Taxonomy artifact missing at {taxonomy_path}")
+            tax = Taxonomy.from_json(taxonomy_path)
+            fit_label_maps(df, tax, label_maps_path)
+        build_tensor_cache(config, root)
+        return processed_dir / "tensors"
+
     elif step == "all":
         records = _load_manifest_records(raw_manifest_path)
         deduped = deduplicate_records(records)
@@ -377,6 +386,10 @@ def preprocess(
         fit_vocabulary(df, config.min_token_frequency, vocab_path)
 
         fit_label_maps(df, tax, label_maps_path)
+
+        from arxiv_mrl.data.dataset import build_tensor_cache
+
+        build_tensor_cache(config, root)
 
         return processed_jsonl
 
