@@ -3,6 +3,8 @@
 UV ?= uv
 EXPERIMENT ?= baseline
 ARGS ?=
+DOMAIN ?=
+DOMAINS ?=
 AIRFLOW_PYTHON ?= 3.12
 AIRFLOW_VERSION := 3.1.8
 AIRFLOW_ENV := .airflow-venv
@@ -11,13 +13,15 @@ AIRFLOW__CORE__DAGS_FOLDER := $(CURDIR)/dags
 AIRFLOW__CORE__LOAD_EXAMPLES := False
 export AIRFLOW_HOME AIRFLOW__CORE__DAGS_FOLDER AIRFLOW__CORE__LOAD_EXAMPLES
 
-.PHONY: help setup lock test lint format typecheck check smoke validate collect preprocess train evaluate pipeline build workflow-install airflow airflow-check airflow-trigger
+.PHONY: help setup lock test lint format typecheck check smoke validate collect merge preprocess train evaluate pipeline build workflow-install airflow airflow-check airflow-trigger
 
 help:
 	@echo "setup | lock | check | format | smoke | build"
-	@echo "validate | collect | preprocess | train | evaluate | pipeline"
+	@echo "validate | collect | merge | preprocess | train | evaluate | pipeline"
 	@echo "workflow-install | airflow | airflow-check | airflow-trigger (Linux/WSL2)"
 	@echo "Options: EXPERIMENT=baseline/mrl/hierarchical/hierarchy_mrl ARGS=--validate-only"
+	@echo "         DOMAIN=cs   (single domain for collect)"
+	@echo "         DOMAINS='cs math physics'  (domains to merge)"
 
 setup:
 	$(UV) sync --locked --group dev
@@ -54,7 +58,10 @@ TARGET_PAPERS ?=
 STEP ?= all
 
 collect:
-	$(UV) run --locked arxiv-mrl collect --experiment "$(EXPERIMENT)" $(if $(filter-out 0,$(TARGET_PAPERS)),--target-papers $(TARGET_PAPERS)) $(if $(filter-out all,$(STEP)),--step $(STEP)) $(ARGS)
+	$(UV) run --locked arxiv-mrl collect --experiment "$(EXPERIMENT)" $(if $(filter-out 0,$(TARGET_PAPERS)),--target-papers $(TARGET_PAPERS)) $(if $(filter-out all,$(STEP)),--step $(STEP)) $(if $(DOMAIN),--domain $(DOMAIN)) $(ARGS)
+
+merge:
+	$(UV) run --locked arxiv-mrl merge --experiment "$(EXPERIMENT)" $(if $(DOMAINS),--domains $(DOMAINS)) $(ARGS)
 
 preprocess:
 	$(UV) run --locked arxiv-mrl preprocess --experiment "$(EXPERIMENT)" $(ARGS)
@@ -82,10 +89,10 @@ workflow-install:
 	$(UV) pip install --python $(AIRFLOW_ENV)/bin/python pytest
 
 airflow:
-	$(AIRFLOW_ENV)/bin/airflow standalone
+	PATH="$(CURDIR)/$(AIRFLOW_ENV)/bin:$$PATH" $(AIRFLOW_ENV)/bin/airflow standalone
 
 airflow-check:
 	$(AIRFLOW_ENV)/bin/python -m pytest tests/test_airflow.py -m airflow
 
 airflow-trigger:
-	$(AIRFLOW_ENV)/bin/airflow dags trigger arxiv_mrl_research --conf '{"experiment":"$(EXPERIMENT)", "target_papers": $(if $(TARGET_PAPERS),$(TARGET_PAPERS),0)}'
+	$(AIRFLOW_ENV)/bin/airflow dags trigger arxiv_mrl_research --conf '{"experiment":"$(EXPERIMENT)", "target_papers": $(if $(TARGET_PAPERS),$(TARGET_PAPERS),0), "domains": $(if $(DOMAINS),[$(shell echo '$(DOMAINS)' | sed 's/ /","/g' | sed 's/^/"/' | sed 's/$$/"/')],null)}'

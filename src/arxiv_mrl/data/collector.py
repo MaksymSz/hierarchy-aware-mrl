@@ -19,6 +19,7 @@ from typing import Any
 from tqdm import tqdm
 
 from arxiv_mrl.data.dataset import PaperRecord
+from arxiv_mrl.data.domains import resolve_set
 from arxiv_mrl.utils.config import DataConfig
 from arxiv_mrl.utils.logging import configure_logging, get_timestamped_log_file
 
@@ -63,7 +64,6 @@ def _parse_records_from_xml(
     """
     root = ET.fromstring(xml_content)
 
-    # Check for OAI errors
     error_el = root.find(f".//{{{OAI_NS}}}error")
     if error_el is None:
         for el in root.iter():
@@ -156,10 +156,23 @@ class ArxivCollector:
             time.sleep(self.min_request_interval - elapsed)
         self.last_request_time = time.monotonic()
 
-    def _fetch_page(self, resumption_token: str | None) -> bytes:
-        """Fetch an XML page from the OAI-PMH endpoint with retries and rate limiting."""
+    def _fetch_page(
+        self,
+        resumption_token: str | None,
+        oai_set: str | None = None,
+    ) -> bytes:
+        """Fetch an XML page from the OAI-PMH endpoint with retries and rate limiting.
+
+        Args:
+            resumption_token: OAI-PMH resumption token from a previous response.
+            oai_set: Optional OAI-PMH ``set`` parameter (e.g. ``"cs"`` or
+                ``"cs:cs:LG"``).  Ignored once *resumption_token* is set
+                because the server already bakes the set into the token.
+        """
         if resumption_token is None:
-            params = {"verb": "ListRecords", "metadataPrefix": "arXiv"}
+            params: dict[str, str] = {"verb": "ListRecords", "metadataPrefix": "arXiv"}
+            if oai_set:
+                params["set"] = oai_set
         else:
             params = {"verb": "ListRecords", "resumptionToken": resumption_token}
 
@@ -198,13 +211,29 @@ class ArxivCollector:
 
         raise RuntimeError(f"Failed to fetch OAI page after {max_retries} attempts.")
 
-    def harvest(self, root: Path, target_papers: int | None = None) -> list[Path]:
-        """Step 1: Harvest raw XML pages via OAI-PMH and store them in data/raw/pages/."""
+    def harvest(
+        self,
+        root: Path,
+        target_papers: int | None = None,
+        domain: str | None = None,
+    ) -> list[Path]:
+        """Step 1: Harvest raw XML pages via OAI-PMH and store them in data/raw/pages/.
+
+        Args:
+            root: Repository root directory.
+            target_papers: Number of papers to harvest (overrides config).
+            domain: Optional domain key (e.g. ``"cs"``, ``"math"``,
+                ``"cs.LG"``).  When set, pages land in
+                ``data/raw/pages/<domain>/`` so parallel domain jobs are
+                isolated.  When ``None`` all domains are harvested.
+        """
         target = target_papers or self.config.target_papers
         raw_dir = root / self.config.raw_dir
-        pages_dir = raw_dir / "pages"
-        token_path = raw_dir / "resumption_token.txt"
-        records_dir = raw_dir / "records"
+
+        domain_slug = _domain_slug(domain)
+        pages_dir = raw_dir / "pages" / domain_slug
+        token_path = raw_dir / f"resumption_token_{domain_slug}.txt"
+        records_dir = raw_dir / "records" / domain_slug
 
         pages_dir.mkdir(parents=True, exist_ok=True)
         records_dir.mkdir(parents=True, exist_ok=True)
@@ -213,23 +242,34 @@ class ArxivCollector:
             len(list(records_dir.glob("**/*.json"))) if records_dir.exists() else 0
         )
         if existing_records_count >= target:
-            logger.info("Target records (%d) already reached. Skipping harvest.", target)
+            logger.info(
+                "[Domain=%s] Target records (%d) already reached. Skipping harvest.",
+                domain_slug, target,
+            )
             return sorted(pages_dir.glob("*.xml"))
+
+        oai_set: str | None = resolve_set(domain) if domain else None
 
         resumption_token: str | None = None
         if token_path.exists():
             checkpointed_tok = token_path.read_text(encoding="utf-8").strip()
             if checkpointed_tok:
                 resumption_token = checkpointed_tok
-                logger.info("Resuming harvest from token: %s", resumption_token)
+                logger.info(
+                    "[Domain=%s] Resuming harvest from token: %s",
+                    domain_slug, resumption_token,
+                )
 
         saved_pages: list[Path] = []
         estimated_harvested = existing_records_count
 
-        logger.info("[Step 1: Harvest] Pulling XML pages from %s (target: %d)", self.config.metadata_url, target)
+        logger.info(
+            "[Step 1: Harvest | Domain=%s] Pulling XML pages from %s (target: %d, set=%s)",
+            domain_slug, self.config.metadata_url, target, oai_set or "(all)",
+        )
         has_more = True
         while has_more and estimated_harvested < target:
-            xml_bytes = self._fetch_page(resumption_token)
+            xml_bytes = self._fetch_page(resumption_token, oai_set=oai_set)
             content_md5 = hashlib.md5(xml_bytes).hexdigest()
             page_file = pages_dir / f"{content_md5}.xml"
             if not page_file.exists():
@@ -238,7 +278,10 @@ class ArxivCollector:
 
             raw_records, next_token, error_code = _parse_records_from_xml(xml_bytes)
             if error_code == "badResumptionToken":
-                logger.warning("Bad resumption token received. Restarting from beginning.")
+                logger.warning(
+                    "[Domain=%s] Bad resumption token. Restarting from beginning.",
+                    domain_slug,
+                )
                 if token_path.exists():
                     token_path.unlink()
                 resumption_token = None
@@ -247,7 +290,10 @@ class ArxivCollector:
                 raise RuntimeError(f"OAI-PMH response returned error: {error_code}")
 
             estimated_harvested += len(raw_records)
-            logger.info("Fetched page %s (%d records parsed, total ~%d)", page_file.name, len(raw_records), estimated_harvested)
+            logger.info(
+                "[Domain=%s] Fetched page %s (%d records parsed, total ~%d)",
+                domain_slug, page_file.name, len(raw_records), estimated_harvested,
+            )
 
             if next_token:
                 resumption_token = next_token
@@ -258,25 +304,38 @@ class ArxivCollector:
                     token_path.unlink()
                 has_more = False
 
-        logger.info("[Step 1: Harvest] Complete. Cached pages: %d", len(list(pages_dir.glob("*.xml"))))
+        logger.info(
+            "[Step 1: Harvest | Domain=%s] Complete. Cached pages: %d",
+            domain_slug, len(list(pages_dir.glob("*.xml"))),
+        )
         return sorted(pages_dir.glob("*.xml"))
 
-    def extract_and_clean(self, root: Path, target_papers: int | None = None) -> int:
+    def extract_and_clean(
+        self,
+        root: Path,
+        target_papers: int | None = None,
+        domain: str | None = None,
+    ) -> int:
         """
         Step 2: Parse raw XML, apply NFKC ligature cleaning and whitespace collapsing,
-        and save canonical records to data/raw/records/<id>.json with visual inspection logs.
+        and save canonical records to data/raw/records/<domain>/<id>.json.
         """
         target = target_papers or self.config.target_papers
         raw_dir = root / self.config.raw_dir
-        pages_dir = raw_dir / "pages"
-        records_dir = raw_dir / "records"
+
+        domain_slug = _domain_slug(domain)
+        pages_dir = raw_dir / "pages" / domain_slug
+        records_dir = raw_dir / "records" / domain_slug
         records_dir.mkdir(parents=True, exist_ok=True)
 
         pages = sorted(pages_dir.glob("*.xml"))
         if not pages:
-            pages = self.harvest(root, target)
+            pages = self.harvest(root, target, domain=domain)
 
-        logger.info("[Step 2: Clean & Extract] Processing %d cached XML pages (target: %d)", len(pages), target)
+        logger.info(
+            "[Step 2: Clean & Extract | Domain=%s] Processing %d cached XML pages (target: %d)",
+            domain_slug, len(pages), target,
+        )
         existing_canonical_ids: set[str] = set()
         for p in records_dir.glob("**/*.json"):
             existing_canonical_ids.add(p.stem)
@@ -362,18 +421,37 @@ class ArxivCollector:
                 )
             logger.info("%s\n", separator)
 
-        logger.info("[Step 2: Clean & Extract] Complete. Total cleaned records on disk: %d", cleaned_count)
+        logger.info(
+            "[Step 2: Clean & Extract | Domain=%s] Complete. Total cleaned records on disk: %d",
+            domain_slug, cleaned_count,
+        )
         return cleaned_count
 
-    def build_manifest(self, root: Path, target_papers: int | None = None) -> Path:
-        """Step 3: Index all cleaned records into data/raw/manifest.jsonl and provenance.json."""
+    def build_manifest(
+        self,
+        root: Path,
+        target_papers: int | None = None,
+        domain: str | None = None,
+    ) -> Path:
+        """Step 3: Index cleaned records for one domain into data/raw/manifest_<domain>.jsonl.
+
+        When *domain* is ``None`` every record under ``data/raw/records/`` is
+        indexed (legacy / single-domain usage).  Use :func:`merge_manifests`
+        to combine per-domain manifests produced by parallel runs.
+        """
         target = target_papers or self.config.target_papers
         raw_dir = root / self.config.raw_dir
-        records_dir = raw_dir / "records"
-        manifest_path = raw_dir / "manifest.jsonl"
-        provenance_path = raw_dir / "provenance.json"
 
-        logger.info("[Step 3: Build Manifest] Indexing records into %s", manifest_path)
+        domain_slug = _domain_slug(domain)
+        records_dir = raw_dir / "records" / domain_slug
+        manifest_filename = f"manifest_{domain_slug}.jsonl" if domain else "manifest.jsonl"
+        manifest_path = raw_dir / manifest_filename
+        provenance_path = raw_dir / f"provenance_{domain_slug}.json"
+
+        logger.info(
+            "[Step 3: Build Manifest | Domain=%s] Indexing records into %s",
+            domain_slug, manifest_path,
+        )
         existing_ids: set[str] = set()
         manifest_records: list[dict[str, Any]] = []
 
@@ -410,6 +488,7 @@ class ArxivCollector:
                         "abstract": record_data["abstract"],
                         "submitted_at": record_data["submitted_at"],
                         "raw_file": str(record_file.relative_to(root)),
+                        "domain": domain_slug,
                     }
                     manifest_records.append(manifest_entry)
                     existing_ids.add(canonical_id)
@@ -426,43 +505,62 @@ class ArxivCollector:
 
         top_cats = Counter(e.get("primary_category", "") for e in manifest_records).most_common(5)
         logger.info(
-            "[Step 3: Build Manifest] Written %d records (%d newly added).\n  Top Categories: %s",
+            "[Step 3: Build Manifest | Domain=%s] Written %d records (%d newly added).\n  Top Categories: %s",
+            domain_slug,
             total_records,
             new_entries,
             ", ".join(f"{cat}: {count}" for cat, count in top_cats),
         )
         return manifest_path
 
-    def collect(self, root: Path, target_papers: int | None = None, step: str = "all") -> Path:
-        """
-        Run metadata acquisition: either a specific step ('harvest', 'clean', 'manifest') or the entire pipeline ('all').
+    def collect(
+        self,
+        root: Path,
+        target_papers: int | None = None,
+        step: str = "all",
+        domain: str | None = None,
+    ) -> Path:
+        """Run metadata acquisition for *one* domain (or all domains if *domain* is None).
+
+        Args:
+            root: Repository root.
+            target_papers: Number of papers to collect (overrides config).
+            step: Granular step – ``'harvest'``, ``'clean'``, ``'manifest'``,
+                or ``'all'``.
+            domain: Domain key (e.g. ``"cs"``).  When provided each step
+                operates on domain-scoped subdirectories.
         """
         log_file = get_timestamped_log_file(root, "collect")
         configure_logging(log_file=log_file)
 
         raw_dir = root / self.config.raw_dir
-        manifest_path = raw_dir / "manifest.jsonl"
+        domain_slug = _domain_slug(domain)
+        manifest_filename = f"manifest_{domain_slug}.jsonl" if domain else "manifest.jsonl"
+        manifest_path = raw_dir / manifest_filename
         target = target_papers or self.config.target_papers
 
-        logger.info("Executing collect stage (step=%s, target_papers=%d)", step, target)
+        logger.info(
+            "Executing collect stage (step=%s, target_papers=%d, domain=%s)",
+            step, target, domain_slug,
+        )
 
         if step == "harvest":
-            self.harvest(root, target)
+            self.harvest(root, target, domain=domain)
             return manifest_path
         elif step == "clean":
-            self.extract_and_clean(root, target)
+            self.extract_and_clean(root, target, domain=domain)
             return manifest_path
         elif step == "manifest":
-            return self.build_manifest(root, target)
+            return self.build_manifest(root, target, domain=domain)
         elif step == "all":
-            self.harvest(root, target)
-            self.extract_and_clean(root, target)
-            return self.build_manifest(root, target)
+            self.harvest(root, target, domain=domain)
+            self.extract_and_clean(root, target, domain=domain)
+            return self.build_manifest(root, target, domain=domain)
         else:
             raise ValueError(f"Unknown collection step: {step!r}")
 
     def _write_provenance(self, provenance_path: Path, total_records: int) -> None:
-        """Write provenance metadata to data/raw/provenance.json."""
+        """Write provenance metadata to provenance_<domain>.json."""
         provenance = {
             "source": self.config.source,
             "metadata_url": self.config.metadata_url,
@@ -470,3 +568,93 @@ class ArxivCollector:
             "total_records": total_records,
         }
         provenance_path.write_text(json.dumps(provenance, indent=2), encoding="utf-8")
+
+
+def _domain_slug(domain: str | None) -> str:
+    """Return a filesystem-safe slug for *domain* (``"all"`` when ``None``)."""
+    if domain is None:
+        return "all"
+    return re.sub(r"[^A-Za-z0-9._-]", "_", domain)
+
+
+def merge_manifests(
+    config: DataConfig,
+    root: Path,
+    domains: list[str],
+) -> Path:
+    """Merge per-domain manifest files into a single ``data/raw/manifest.jsonl``.
+
+    Deduplicates by canonical arXiv ID so papers that appear in multiple
+    domain harvests are only written once.  Also writes a combined
+    ``data/raw/provenance.json``.
+
+    Args:
+        config: Project data configuration.
+        root: Repository root.
+        domains: List of domain keys whose per-domain manifests should be
+            merged.  Each must have a corresponding
+            ``data/raw/manifest_<domain>.jsonl`` file.
+
+    Returns:
+        Path to the merged ``manifest.jsonl``.
+    """
+    raw_dir = root / config.raw_dir
+    merged_path = raw_dir / "manifest.jsonl"
+    provenance_path = raw_dir / "provenance.json"
+
+    logger.info(
+        "[Merge] Merging manifests for domains: %s -> %s",
+        ", ".join(domains), merged_path,
+    )
+
+    seen_ids: set[str] = set()
+    merged_records: list[dict[str, Any]] = []
+
+    for domain in domains:
+        domain_slug = _domain_slug(domain)
+        manifest_filename = f"manifest_{domain_slug}.jsonl"
+        manifest_path = raw_dir / manifest_filename
+        if not manifest_path.exists():
+            logger.warning("[Merge] Domain manifest not found, skipping: %s", manifest_path)
+            continue
+        with manifest_path.open("r", encoding="utf-8") as mf:
+            for line in mf:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    entry = json.loads(line)
+                    raw_id = entry.get("arxiv_id", "")
+                    if not raw_id:
+                        continue
+                    canonical_id = canonicalize_arxiv_id(raw_id)
+                    if canonical_id in seen_ids:
+                        continue
+                    seen_ids.add(canonical_id)
+                    merged_records.append(entry)
+                except json.JSONDecodeError:
+                    continue
+
+    with merged_path.open("w", encoding="utf-8") as out:
+        for entry in merged_records:
+            out.write(json.dumps(entry) + "\n")
+
+    total = len(merged_records)
+    top_cats = Counter(e.get("primary_category", "") for e in merged_records).most_common(5)
+    provenance: dict[str, Any] = {
+        "source": config.source,
+        "metadata_url": config.metadata_url,
+        "domains": domains,
+        "fetched_at_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "total_records": total,
+        "top_categories": dict(top_cats),
+    }
+    provenance_path.write_text(json.dumps(provenance, indent=2), encoding="utf-8")
+
+    logger.info(
+        "[Merge] Done. %d unique records from %d domain(s). Top cats: %s",
+        total,
+        len(domains),
+        ", ".join(f"{c}: {n}" for c, n in top_cats),
+    )
+    return merged_path

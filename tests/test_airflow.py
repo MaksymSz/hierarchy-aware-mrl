@@ -5,6 +5,14 @@ from pathlib import Path
 
 import pytest
 
+_DEFAULT_DOMAINS = ["cs", "math", "physics", "stat", "eess", "q-bio", "q-fin", "econ"]
+
+
+def _domain_to_group_prefix(domain: str) -> str:
+    """Convert a domain key to its TaskGroup id prefix."""
+    slug = domain.replace(".", "_").replace("-", "_")
+    return f"ingest_{slug}"
+
 
 @pytest.mark.airflow
 def test_manual_dag_stage_dependencies() -> None:
@@ -15,27 +23,30 @@ def test_manual_dag_stage_dependencies() -> None:
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     dag = module.dag
+
     assert dag.schedule is None
     assert dag.catchup is False
-    assert set(dag.task_ids) == {
-        "ingestion_and_cleaning.harvest_raw_pages",
-        "ingestion_and_cleaning.clean_and_extract",
-        "ingestion_and_cleaning.build_manifest",
+
+    expected_task_ids = {_domain_to_group_prefix(domain) for domain in _DEFAULT_DOMAINS} | {
+        "merge_manifests",
         "preprocess",
         "train",
         "evaluate",
     }
-    assert dag.get_task("ingestion_and_cleaning.harvest_raw_pages").downstream_task_ids == {
-        "ingestion_and_cleaning.clean_and_extract"
-    }
-    assert dag.get_task("ingestion_and_cleaning.clean_and_extract").downstream_task_ids == {
-        "ingestion_and_cleaning.build_manifest"
-    }
-    assert dag.get_task("ingestion_and_cleaning.build_manifest").downstream_task_ids == {
-        "preprocess"
-    }
+
+    assert set(dag.task_ids) == expected_task_ids
+    assert "ingest" in dag.task_group.children
+
+    ingest_grp = dag.task_group.children["ingest"]
+    for domain in _DEFAULT_DOMAINS:
+        task_id = _domain_to_group_prefix(domain)
+        assert task_id in ingest_grp.children
+        assert dag.get_task(task_id).downstream_task_ids == {"merge_manifests"}
+
+    assert dag.get_task("merge_manifests").downstream_task_ids == {"preprocess"}
     assert dag.get_task("preprocess").downstream_task_ids == {"train"}
     assert dag.get_task("train").downstream_task_ids == {"evaluate"}
     assert dag.get_task("evaluate").downstream_task_ids == set()
+
     for task in dag.tasks:
         assert task.skip_on_exit_code == []
