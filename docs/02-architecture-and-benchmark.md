@@ -90,13 +90,11 @@ To keep long-running neural network training isolated from rapid downstream benc
 
 ```mermaid
 flowchart LR
-    subgraph DAG1["DAG 1: arxiv_mrl_pipeline (Data & Encoder Training)"]
-        Ingest["TaskGroup: ingest<br/>Fan-out domain harvest<br/>(cs, math, physics)"]
+    subgraph DAG1["DAG 1: arxiv_data_pipeline (Data Harvesting & Preprocessing)"]
+        Ingest["TaskGroup: ingest<br/>Fan-out domain harvest<br/>(cs, math, physics, etc.)"]
         Merge["merge_manifests"]
         Prep["TaskGroup: preprocessing<br/>dedup -> split -> vocab -> labels -> tensors"]
-        TrainMRL["train_mrl_encoder"]
-        TrainHier["train_hierarchy_mrl_encoder"]
-        Ingest --> Merge --> Prep --> TrainMRL --> TrainHier
+        Ingest --> Merge --> Prep
     end
 
     subgraph DAG2["DAG 2: arxiv_mrl_benchmark (Inference & Classifier Grid)"]
@@ -106,12 +104,12 @@ flowchart LR
         GenEmbed --> RunClf --> Aggregate
     end
 
-    DAG1 -.->|"Triggers on Checkpoint Ready<br/>(TriggerDagRunOperator or Dataset)"| DAG2
+    DAG1 -.->|"Triggers on Dataset Ready<br/>(Airflow 3 Asset)"| DAG2
 ```
 
-### 4.1 DAG 1: `arxiv_mrl_pipeline`
+### 4.1 DAG 1: `arxiv_data_pipeline`
 - **Schedule**: On-demand / scheduled dataset refresh.
-- **Purpose**: Harvests papers, performs deterministic 2-pass dedup and 80/10/10 chronological splits, builds tensor caches, and trains the representation learning encoders via PyTorch Lightning + MLflow.
+- **Purpose**: Harvests papers, performs deterministic 2-pass dedup and 80/10/10 chronological splits, builds tensor caches, and emits dataset asset for downstream encoders and benchmarks.
 
 ### 4.2 DAG 2: `arxiv_mrl_benchmark`
 - **Schedule**: Triggered after DAG 1 completes or manually executed with any pre-existing checkpoints.

@@ -13,7 +13,7 @@ AIRFLOW__CORE__DAGS_FOLDER := $(CURDIR)/dags
 AIRFLOW__CORE__LOAD_EXAMPLES := False
 export AIRFLOW_HOME AIRFLOW__CORE__DAGS_FOLDER AIRFLOW__CORE__LOAD_EXAMPLES
 
-.PHONY: help setup lock test lint format typecheck check smoke validate collect merge preprocess train evaluate pipeline build workflow-install airflow airflow-check airflow-trigger
+.PHONY: help setup lock test lint format typecheck check smoke validate collect merge preprocess train evaluate pipeline build workflow-install airflow airflow-init airflow-check airflow-trigger
 
 help:
 	@echo "setup | lock | check | format | smoke | build"
@@ -24,7 +24,7 @@ help:
 	@echo "         DOMAINS='cs math physics'  (domains to merge)"
 
 setup:
-	$(UV) sync --locked --group dev
+	$(UV) sync --locked --group dev --group bench --group tracking --group quality
 
 lock:
 	$(UV) lock
@@ -91,8 +91,13 @@ workflow-install:
 airflow:
 	PATH="$(CURDIR)/$(AIRFLOW_ENV)/bin:$$PATH" $(AIRFLOW_ENV)/bin/airflow standalone
 
+airflow-init:
+	$(AIRFLOW_ENV)/bin/airflow db migrate
+	$(AIRFLOW_ENV)/bin/airflow pools set gpu 1 'GPU slot for transformer encoding'
+	$(AIRFLOW_ENV)/bin/airflow pools set cpu_heavy $(shell python3 -c 'import os; print(max(1, os.cpu_count()//2) if os.cpu_count() else 1)') 'CPU-heavy tasks (SVD, W2V)'
+
 airflow-check:
 	$(AIRFLOW_ENV)/bin/python -m pytest tests/test_airflow.py -m airflow
 
 airflow-trigger:
-	$(AIRFLOW_ENV)/bin/airflow dags trigger arxiv_mrl_research --conf '{"experiment":"$(EXPERIMENT)", "target_papers": $(if $(TARGET_PAPERS),$(TARGET_PAPERS),0), "domains": $(if $(DOMAINS),[$(shell echo '$(DOMAINS)' | sed 's/ /","/g' | sed 's/^/"/' | sed 's/$$/"/')],null)}'
+	$(AIRFLOW_ENV)/bin/airflow dags trigger arxiv_data_pipeline --conf '{"experiment":"$(EXPERIMENT)", "target_papers_per_domain": $(if $(TARGET_PAPERS),$(TARGET_PAPERS),0), "domains": $(if $(DOMAINS),[$(shell echo '$(DOMAINS)' | sed 's/ /","/g' | sed 's/^/"/' | sed 's/$$/"/')],null)}'

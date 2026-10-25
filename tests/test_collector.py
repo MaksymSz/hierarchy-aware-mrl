@@ -175,7 +175,7 @@ def test_collect_resumption_and_idempotence(tmp_path: Path) -> None:
     with patch.object(collector, "_fetch_page", mock_fetch):
         manifest_path = collector.collect(tmp_path)
 
-    mock_fetch.assert_called_with("token_page_2", oai_set=None)
+    mock_fetch.assert_called_with("token_page_2", oai_set=None, from_date=None, until_date=None)
 
     lines = manifest_path.read_text(encoding="utf-8").strip().splitlines()
     assert len(lines) == 3

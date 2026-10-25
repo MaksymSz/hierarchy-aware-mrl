@@ -1,0 +1,189 @@
+"""Data ingestion DAG: per-domain harvest fan-out → merge → preprocess.
+
+DAG id: arxiv_data_pipeline
+Scheduling: manual or @weekly.
+Domain list is driven by ``params.domains``; ingest tasks are dynamically
+mapped so the number of parallel ingest runs equals ``len(params.domains)``.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from pathlib import Path
+
+import yaml
+from airflow.providers.standard.operators.bash import BashOperator
+from airflow.sdk import DAG, Asset, Param, task
+
+ROOT = Path(__file__).resolve().parents[1]
+
+_DATA_YAML = ROOT / "configs" / "data.yaml"
+try:
+    with _DATA_YAML.open(encoding="utf-8") as _fh:
+        _data_yaml = yaml.safe_load(_fh)
+    DEFAULT_DOMAINS: list[str] = list(_data_yaml.get("domains", []))
+except Exception:  # noqa: BLE
+    DEFAULT_DOMAINS = ["cs", "math", "physics", "stat", "eess", "q-bio", "q-fin", "econ"]
+
+if not DEFAULT_DOMAINS:
+    DEFAULT_DOMAINS = ["cs", "math", "physics", "stat", "eess", "q-bio", "q-fin", "econ"]
+
+processed_dataset = Asset("arxiv://processed_dataset")
+
+_DOMAIN_EXAMPLES = ", ".join(DEFAULT_DOMAINS[:4]) + ", …"
+
+with DAG(
+    dag_id="arxiv_data_pipeline",
+    description="Per-domain harvest (fan-out) → merge → preprocess → validate → EDA",
+    start_date=datetime(2026, 1, 1, tzinfo=UTC),
+    schedule=None,
+    catchup=False,
+    max_active_runs=1,
+    default_args={"retries": 2},
+    params={
+        "experiment": Param(
+            "baseline",
+            type="string",
+            pattern="^[A-Za-z0-9][A-Za-z0-9_-]*$",
+            description="Experiment config name (configs/experiments/<name>.yaml)",
+        ),
+        "target_papers_per_domain": Param(
+            0,
+            type="integer",
+            description=(
+                "Papers to fetch per domain (0 = use config default). "
+                "Total corpus size will be ≤ N_domains × this value after dedup."
+            ),
+        ),
+        "domains": Param(
+            DEFAULT_DOMAINS,
+            type=["array", "null"],
+            description=(
+                f"List of arXiv domain keys to harvest in parallel. "
+                f"Available: {_DOMAIN_EXAMPLES}. "
+                "Pass null or [] to use the default domain list from configs/data.yaml."
+            ),
+        ),
+    },
+    tags=["arxiv", "data", "mrl"],
+) as dag:
+    # @task helper: resolves the domain list from params (null / [] → default)
+    @task
+    def resolve_domains(domains: list[str] | None) -> list[str]:  # type: ignore[misc]
+        """Return the effective domain list, falling back to the config default."""
+        if domains:
+            return list(domains)
+        return DEFAULT_DOMAINS
+
+    effective_domains = resolve_domains("{{ params.domains }}")  # type: ignore[arg-type]
+
+    # Ingest: one BashOperator per domain, dynamically mapped
+    ingest = BashOperator.partial(
+        task_id="ingest",
+        bash_command=(
+            "uv run --locked arxiv-mrl collect"
+            ' --experiment "$MRL_EXPERIMENT"'
+            ' --domain "$MRL_DOMAIN"'
+            ' $([ "$MRL_TARGET_PAPERS" != \'0\' ] && echo --target-papers "$MRL_TARGET_PAPERS")'
+        ),
+        cwd=str(ROOT),
+        append_env=True,
+        skip_on_exit_code=None,
+    ).expand(
+        env=effective_domains.map(  # type: ignore[attr-defined]
+            lambda d: {
+                "MRL_EXPERIMENT": "{{ params.experiment }}",
+                "MRL_DOMAIN": d,
+                "MRL_TARGET_PAPERS": "{{ params.target_papers_per_domain }}",
+            }
+        )
+    )
+
+    # Merge: single task that receives all domain manifests
+    merge = BashOperator(
+        task_id="merge_manifests",
+        bash_command=(
+            "DOMAIN_LIST=\"{{ params.domains | join(' ') if params.domains else '' }}\"; "
+            'uv run --locked arxiv-mrl merge --experiment "$MRL_EXPERIMENT"'
+            " ${DOMAIN_LIST:+--domains $DOMAIN_LIST}"
+        ),
+        cwd=str(ROOT),
+        env={"MRL_EXPERIMENT": "{{ params.experiment }}"},
+        append_env=True,
+        skip_on_exit_code=None,
+        doc_md=(
+            "Merge per-domain manifest files into a single `data/raw/manifest.jsonl`. "
+            "Deduplicates by canonical arXiv ID."
+        ),
+    )
+
+    # Preprocessing TaskGroup
+    from airflow.sdk import TaskGroup
+
+    with TaskGroup(
+        "preprocessing",
+        tooltip="Deduplication, chronological split, vocabulary, and label maps",
+        prefix_group_id=False,
+    ) as preprocess_group:
+        _prep_env = {"MRL_EXPERIMENT": "{{ params.experiment }}"}
+        _prep_common: dict[str, object] = {
+            "cwd": str(ROOT),
+            "env": _prep_env,
+            "append_env": True,
+            "skip_on_exit_code": None,
+        }
+
+        t_dedup = BashOperator(
+            task_id="deduplicate",
+            bash_command=(
+                'uv run --locked arxiv-mrl preprocess --experiment "$MRL_EXPERIMENT" --step dedup'
+            ),
+            doc_md="Two-pass deduplication: canonical ID then text hash.",
+            **_prep_common,
+        )
+        t_split = BashOperator(
+            task_id="chronological_split",
+            bash_command=(
+                'uv run --locked arxiv-mrl preprocess --experiment "$MRL_EXPERIMENT" --step split'
+            ),
+            doc_md="Chronological 80/10/10 split with date-tie handling.",
+            **_prep_common,
+        )
+        t_vocab = BashOperator(
+            task_id="fit_vocabulary",
+            bash_command=(
+                'uv run --locked arxiv-mrl preprocess --experiment "$MRL_EXPERIMENT" --step vocab'
+            ),
+            doc_md="Fit vocabulary on train split only.",
+            **_prep_common,
+        )
+        t_labels = BashOperator(
+            task_id="fit_label_maps",
+            bash_command=(
+                'uv run --locked arxiv-mrl preprocess --experiment "$MRL_EXPERIMENT" --step labels'
+            ),
+            doc_md="Fit group/archive/category label maps on train split only.",
+            **_prep_common,
+        )
+        t_tensors = BashOperator(
+            task_id="cache_tensors",
+            bash_command=(
+                'uv run --locked arxiv-mrl preprocess --experiment "$MRL_EXPERIMENT" --step tensors'
+            ),
+            doc_md="Build per-example tensor cache from the processed manifest.",
+            **_prep_common,
+        )
+        t_dedup >> t_split >> [t_vocab, t_labels] >> t_tensors
+
+    # Downstream: emit the processed_dataset Asset so encoder/benchmark. DAGs can be scheduled on it.
+    emit = BashOperator(
+        task_id="emit_dataset_asset",
+        bash_command="echo 'processed_dataset ready'",
+        cwd=str(ROOT),
+        outlets=[processed_dataset],
+        doc_md=(
+            "Sentinel task that emits the `processed_dataset` Asset, triggering downstream DAGs."
+        ),
+    )
+
+    ingest >> merge >> preprocess_group >> emit
