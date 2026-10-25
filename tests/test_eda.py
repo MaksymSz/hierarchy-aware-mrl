@@ -1,9 +1,5 @@
 """Unit tests for EDA, vocabulary statistics, Zipf analysis, and automated reports."""
 
-import json
-from pathlib import Path
-from typing import Any
-
 import pytest
 
 from arxiv_mrl.data.eda import (
@@ -12,7 +8,6 @@ from arxiv_mrl.data.eda import (
     compute_jaccard_similarity_matrix,
     compute_lsa_reconstruction,
     compute_top_tfidf_terms,
-    generate_eda_report,
     oov_rate,
     per_view_rank_frequency,
     type_token_ratio,

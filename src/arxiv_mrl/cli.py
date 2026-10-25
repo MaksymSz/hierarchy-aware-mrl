@@ -147,11 +147,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         preprocess(data_config, root, step=args.step)
     elif cmd == "validate-data":
         tax_path = root / data_config.taxonomy_file
-        tax_cats = (
-            set(json.loads(tax_path.read_text(encoding="utf-8")).keys())
-            if tax_path.exists()
-            else None
-        )
+        tax_cats: set[str] | None = None
+        if tax_path.exists():
+            from arxiv_mrl.data.categories import _BARE_ARCHIVES, ALIAS_MAP, LEGACY_MAP
+            from arxiv_mrl.data.taxonomy import Taxonomy
+
+            tax = Taxonomy.from_json(tax_path)
+            tax_cats = (
+                tax.categories | set(ALIAS_MAP.keys()) | set(LEGACY_MAP.keys()) | _BARE_ARCHIVES
+            )
         if args.stage == "raw":
             raw_path = root / data_config.raw_dir / "manifest.jsonl"
             if not raw_path.exists():

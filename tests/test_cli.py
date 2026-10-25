@@ -25,6 +25,7 @@ def test_cli_unimplemented_stage_is_failure(stage: str) -> None:
 
 def test_cli_validate_data_raw(tmp_path: Path) -> None:
     shutil.copytree(ROOT / "configs", tmp_path / "configs")
+    shutil.copytree(ROOT / "data" / "interim", tmp_path / "data" / "interim")
     raw_dir = tmp_path / "data" / "raw"
     raw_dir.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(ROOT / "tests" / "fixtures" / "mini_corpus.jsonl", raw_dir / "manifest.jsonl")
