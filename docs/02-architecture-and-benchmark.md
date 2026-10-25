@@ -28,7 +28,7 @@ flowchart TD
         CkptHierMRL --> Encoders
         Baselines["Classical & Pretrained Baselines<br/>- BoW (CountVec + SVD)<br/>- TF-IDF (+ SVD)<br/>- Word2Vec (Averaged + SVD)<br/>- HuggingFace Zero-Shot (MiniLM/SciBERT)"] --> Encoders
 
-        Encoders["n Embedding Models<br/>title + abstract → vector(d)"] --> DimGrid["d Dimensions<br/>[32, 64, 128, 256, 384, 512]"]
+        Encoders["n Embedding Models<br/>title + abstract → vector(d)"] --> DimGrid["d Dimensions<br/>[32, 64, 128, 256, 512]"]
         DimGrid --> ClfGrid["c Classifiers<br/>- Logistic Regression<br/>- k-Nearest Neighbors (kNN)<br/>- Random Forest<br/>- XGBoost"]
         ClfGrid --> Eval["Evaluation & Metrics<br/>- Macro / Micro F1<br/>- Top-1 & Top-k Accuracy<br/>- Hierarchical Path Consistency<br/>- Retrieval MRR@10"]
         Eval --> Matrix["n × d × c Benchmark Results<br/>(Interactive Comparison Matrix & Violin Plots)"]
@@ -68,10 +68,10 @@ In Phase 2, we compare the representations produced across multiple dimensionali
 | Axis | Symbol | Options | Description |
 |---|---|---|---|
 | **Embedding Models** | $n$ | **6 models** | 1. BoW + SVD<br/>2. TF-IDF + SVD<br/>3. Word2Vec (avg tokens + SVD)<br/>4. Pretrained Transformer (`all-MiniLM-L6-v2`)<br/>5. Scratch BiGRU MRL (Ours)<br/>6. Scratch Hierarchy-Aware BiGRU MRL (Ours) |
-| **Dimensions** | $d$ | **6 dimensions** | `[32, 64, 128, 256, 384, 512]` |
+| **Dimensions** | $d$ | **5 dimensions** | `[32, 64, 128, 256, 512]` |
 | **Classifiers** | $c$ | **4 classifiers** | 1. Logistic Regression (`lbfgs` / `saga`)<br/>2. $k$-Nearest Neighbors ($k=5$ cosine / euclidean)<br/>3. Random Forest (100 estimators)<br/>4. XGBoost / HistGradientBoosting |
 
-**Total experiments evaluated**: $6 \times 6 \times 4 = 144$ experimental configurations.
+**Total experiments evaluated**: $6 \times 5 \times 4 = 120$ experimental configurations.
 
 ### 3.2 Evaluation Metrics
 For every $(n, d, c)$ cell, the following metrics are recorded on the held-out test split (780 papers):
@@ -86,48 +86,67 @@ For every $(n, d, c)$ cell, the following metrics are recorded on the held-out t
 
 ## 4. Airflow Orchestration Architecture
 
-To keep long-running neural network training isolated from rapid downstream benchmarking and reproduction, the pipeline is separated into two dedicated Airflow DAGs:
+To keep data harvesting, long-running neural network training, and downstream benchmarking isolated and modular, the pipeline is separated into **three dedicated Airflow DAGs** connected via **Airflow 3 Assets** (data-aware scheduling):
 
 ```mermaid
 flowchart LR
-    subgraph DAG1["DAG 1: arxiv_data_pipeline (Data Harvesting & Preprocessing)"]
-        Ingest["TaskGroup: ingest<br/>Fan-out domain harvest<br/>(cs, math, physics, etc.)"]
+    subgraph DAG1["DAG 1: arxiv_data_pipeline (Harvest & Preprocessing)"]
+        Ingest["ingest (mapped by domain)"]
         Merge["merge_manifests"]
-        Prep["TaskGroup: preprocessing<br/>dedup -> split -> vocab -> labels -> tensors"]
-        Ingest --> Merge --> Prep
+        Prep["preprocessing (dedup -> split -> vocab -> labels -> tensors)"]
+        EmitData["emit Asset('arxiv://processed_dataset')"]
+        Ingest --> Merge --> Prep --> EmitData
     end
 
-    subgraph DAG2["DAG 2: arxiv_mrl_benchmark (Inference & Classifier Grid)"]
-        GenEmbed["TaskGroup: generate_embeddings<br/>n encoders x d dims"]
-        RunClf["TaskGroup: train_and_eval_classifiers<br/>c classifiers over (n, d) features"]
-        Aggregate["aggregate_benchmark_results<br/>outputs/results/benchmark_matrix.json<br/>outputs/results/comparison.md"]
-        GenEmbed --> RunClf --> Aggregate
+    subgraph DAG2["DAG 2: arxiv_encoder_training (Neural Representation Learning)"]
+        AssetData["Asset('arxiv://processed_dataset')"]
+        Train["train (baseline, mrl, hierarchical, hierarchy_mrl)"]
+        EmitCkpt["emit Asset('arxiv://encoder_checkpoints')"]
+        AssetData --> Train --> EmitCkpt
     end
 
-    DAG1 -.->|"Triggers on Dataset Ready<br/>(Airflow 3 Asset)"| DAG2
+    subgraph DAG3["DAG 3: arxiv_embedding_benchmark (Inference & Classifier Grid)"]
+        AssetCkpt["Asset('arxiv://encoder_checkpoints')"]
+        Plan["plan_grid"]
+        Embed["TaskGroup: generate_embeddings<br/>(baselines + encoders)"]
+        Eval["evaluate_grid (classifiers)"]
+        Agg["aggregate_results"]
+        Signif["statistical_significance (Friedman/Nemenyi)"]
+        Report["generate_report"]
+        AssetCkpt --> Plan --> Embed --> Eval --> Agg --> Signif --> Report
+    end
+
+    EmitData -.-> AssetData
+    EmitCkpt -.-> AssetCkpt
 ```
 
 ### 4.1 DAG 1: `arxiv_data_pipeline`
-- **Schedule**: On-demand / scheduled dataset refresh.
-- **Purpose**: Harvests papers, performs deterministic 2-pass dedup and 80/10/10 chronological splits, builds tensor caches, and emits dataset asset for downstream encoders and benchmarks.
+- **Schedule**: On-demand / scheduled dataset refresh (`@weekly`).
+- **Purpose**: Harvests papers with date windowing (`date_window: {from: "2019-01-01", until: "2024-12-31"}`) and per-category caps, dynamically mapped across domains (`cs`, `math`, `physics`, `stat`, `eess`, `q-bio`, `q-fin`, `econ`). Performs deterministic 2-pass dedup and 80/10/10 chronological splits, builds tensor caches, and emits `Asset("arxiv://processed_dataset")`.
 
-### 4.2 DAG 2: `arxiv_mrl_benchmark`
-- **Schedule**: Triggered after DAG 1 completes or manually executed with any pre-existing checkpoints.
+### 4.2 DAG 2: `arxiv_encoder_training`
+- **Schedule**: Event-driven on `Asset("arxiv://processed_dataset")`.
+- **Purpose**: Trains the representation learning encoders (fixed baseline, MRL, hierarchical, and hierarchy-aware MRL) using PyTorch Lightning + MLflow, saving model weights and emitting `Asset("arxiv://encoder_checkpoints")`.
+
+### 4.3 DAG 3: `arxiv_embedding_benchmark`
+- **Schedule**: Event-driven on `Asset("arxiv://encoder_checkpoints")` or manually triggered for static baselines.
 - **Purpose**:
-  1. Computes / caches embedding vectors for train/val/test splits for each model $n$ at dimension $d$.
-  2. Fits downstream classifiers $c$ on train embeddings, tunes hyperparameters on val.
-  3. Evaluates on test embeddings, computing full classification and hierarchy metrics.
-  4. Generates publication-ready Markdown tables (`outputs/results/comparison.md`) and violin plots (`outputs/results/eda/`).
+  1. Resolves the benchmark evaluation matrix (`plan_grid`).
+  2. Computes and caches embedding vectors across dimension slices ($d \in \{32, 64, 128, 256, 512\}$) for both baseline (TF-IDF, SVD, Word2Vec) and neural models.
+  3. Fits downstream classifiers ($c$) on train embeddings, tunes hyperparameters on val, and evaluates on test.
+  4. Runs Friedman test and Nemenyi post-hoc statistical significance tests.
+  5. Generates publication-ready Markdown comparison tables (`outputs/reports/...`) and visualization charts.
 
 ---
 
 ## 5. Implementation Roadmap
 
-### Milestone 1: Data Pipeline (Complete)
+### Milestone 1: Data Pipeline & Foundation (Complete)
 - [x] Issue 1.1: Resumable arXiv OAI-PMH collector with multi-domain fan-out.
 - [x] Issue 1.2: Official arXiv taxonomy artifact (`data/interim/taxonomy.json`, 161 nodes).
 - [x] Issue 1.3: Preprocessing, deduplication, chronological splits, vocabulary, and label maps.
 - [x] Issue 1.4: `PaperDataset`, `collate_fn`, on-disk tensor caching, POS tag distribution.
+- [x] Foundation Fixes (A1–A5): Date-windowed (2019–2024) quota harvesting, fingerprinted cache invalidation (`data/fingerprint.py`), isolated fixture corpus (`tests/fixtures/mini_corpus.jsonl`), and decoupled Airflow 3 Asset architecture.
 
 ### Milestone 2: Encoder & MRL Training (Issues 2.1 – 2.5)
 - [ ] Issue 2.1: `BiGRUAttentionEncoder` with masked additive attention pooling (`src/arxiv_mrl/models/encoder.py`).
