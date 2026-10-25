@@ -89,14 +89,55 @@ def test_data_pipeline_dag_preprocessing_task_dependencies() -> None:
 
 
 @pytest.mark.airflow
-def test_old_dag_still_importable() -> None:
-    """The original arxiv_mrl_pipeline.py can still be imported for backward compat."""
+def test_encoder_training_dag_structure() -> None:
+    """The arxiv_encoder_training DAG has the correct structure and asset dependency."""
     pytest.importorskip("airflow")
-    path = Path(__file__).resolve().parents[1] / "dags" / "arxiv_mrl_pipeline.py"
-    if not path.exists():
-        pytest.skip("Old DAG file already removed")
-    spec = importlib.util.spec_from_file_location("old_research_dag", path)
+    path = Path(__file__).resolve().parents[1] / "dags" / "arxiv_encoder_training.py"
+    assert path.exists(), f"DAG file not found: {path}"
+    spec = importlib.util.spec_from_file_location("encoder_training_dag", path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    assert hasattr(module, "dag")
+    dag = module.dag
+
+    assert dag.dag_id == "arxiv_encoder_training"
+    assert dag.catchup is False
+    assert dag.max_active_runs == 1
+
+    task_ids = set(dag.task_ids)
+    for exp in ("baseline", "mrl", "hierarchical", "hierarchy_mrl"):
+        task_id = f"train_{exp}"
+        assert task_id in task_ids
+        assert dag.get_task(task_id).downstream_task_ids == {"emit_checkpoints_asset"}
+    assert "emit_checkpoints_asset" in task_ids
+
+
+@pytest.mark.airflow
+def test_embedding_benchmark_dag_structure() -> None:
+    """The arxiv_embedding_benchmark DAG has the expected tasks and dependency chain."""
+    pytest.importorskip("airflow")
+    path = Path(__file__).resolve().parents[1] / "dags" / "arxiv_embedding_benchmark.py"
+    assert path.exists(), f"DAG file not found: {path}"
+    spec = importlib.util.spec_from_file_location("benchmark_dag", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    dag = module.dag
+
+    assert dag.dag_id == "arxiv_embedding_benchmark"
+    assert dag.catchup is False
+    assert dag.max_active_runs == 1
+
+    task_ids = set(dag.task_ids)
+    expected = {
+        "plan_grid",
+        "embed_baselines",
+        "embed_encoders",
+        "evaluate_grid",
+        "aggregate_results",
+        "statistical_significance",
+        "generate_report",
+    }
+    assert expected.issubset(task_ids)
+    assert dag.get_task("plan_grid").downstream_task_ids == {"embed_baselines", "embed_encoders"}
+    assert dag.get_task("statistical_significance").downstream_task_ids == {"generate_report"}

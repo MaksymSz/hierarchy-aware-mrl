@@ -50,7 +50,10 @@ Windows supports the core project with Make on PATH; **Airflow runs in Linux/WSL
 │       ├── mrl.yaml
 │       ├── hierarchical.yaml
 │       └── hierarchy_mrl.yaml
-├── dags/arxiv_mrl_pipeline.py
+├── dags/
+│   ├── arxiv_data_pipeline.py
+│   ├── arxiv_encoder_training.py
+│   └── arxiv_embedding_benchmark.py
 ├── data/{raw,interim,processed}/
 ├── docs/superpowers/{specs,plans}/
 ├── notebooks/

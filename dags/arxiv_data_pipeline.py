@@ -22,7 +22,7 @@ try:
     with _DATA_YAML.open(encoding="utf-8") as _fh:
         _data_yaml = yaml.safe_load(_fh)
     DEFAULT_DOMAINS: list[str] = list(_data_yaml.get("domains", []))
-except Exception:  # noqa: BLE
+except Exception:  # noqa: BLE001
     DEFAULT_DOMAINS = ["cs", "math", "physics", "stat", "eess", "q-bio", "q-fin", "econ"]
 
 if not DEFAULT_DOMAINS:
@@ -69,11 +69,35 @@ with DAG(
 ) as dag:
     # @task helper: resolves the domain list from params (null / [] → default)
     @task
-    def resolve_domains(domains: list[str] | None) -> list[str]:  # type: ignore[misc]
+    def resolve_domains(domains: object = None, **context: object) -> list[str]:  # type: ignore[misc]
         """Return the effective domain list, falling back to the config default."""
-        if domains:
-            return list(domains)
-        return DEFAULT_DOMAINS
+        import ast
+
+        val = domains
+        if val is None and "params" in context:
+            p = context["params"]
+            val = getattr(p, "domains", None) or (p.get("domains") if isinstance(p, dict) else None)
+
+        if isinstance(val, str):
+            try:
+                parsed = ast.literal_eval(val)
+                if isinstance(parsed, (list, tuple)):
+                    filtered = [str(d).strip() for d in parsed if d]
+                    if filtered:
+                        return filtered
+            except (ValueError, SyntaxError):
+                pass
+            cleaned = [d.strip(" '\"[]\r\n") for d in val.replace("\n", ",").split(",")]
+            filtered = [d for d in cleaned if d]
+            if filtered:
+                return filtered
+
+        if isinstance(val, (list, tuple)):
+            filtered = [str(d).strip() for d in val if d]
+            if filtered:
+                return filtered
+
+        return list(DEFAULT_DOMAINS)
 
     effective_domains = resolve_domains("{{ params.domains }}")  # type: ignore[arg-type]
 
@@ -82,20 +106,18 @@ with DAG(
         task_id="ingest",
         bash_command=(
             "uv run --locked arxiv-mrl collect"
-            ' --experiment "$MRL_EXPERIMENT"'
+            ' --experiment "{{ params.experiment }}"'
             ' --domain "$MRL_DOMAIN"'
-            ' $([ "$MRL_TARGET_PAPERS" != \'0\' ] && echo --target-papers "$MRL_TARGET_PAPERS")'
+            "{% if params.target_papers_per_domain and params.target_papers_per_domain != 0 %}"
+            " --target-papers {{ params.target_papers_per_domain }}"
+            "{% endif %}"
         ),
         cwd=str(ROOT),
         append_env=True,
         skip_on_exit_code=None,
     ).expand(
         env=effective_domains.map(  # type: ignore[attr-defined]
-            lambda d: {
-                "MRL_EXPERIMENT": "{{ params.experiment }}",
-                "MRL_DOMAIN": d,
-                "MRL_TARGET_PAPERS": "{{ params.target_papers_per_domain }}",
-            }
+            lambda d: {"MRL_DOMAIN": d}
         )
     )
 
@@ -103,9 +125,9 @@ with DAG(
     merge = BashOperator(
         task_id="merge_manifests",
         bash_command=(
-            "DOMAIN_LIST=\"{{ params.domains | join(' ') if params.domains else '' }}\"; "
-            'uv run --locked arxiv-mrl merge --experiment "$MRL_EXPERIMENT"'
-            " ${DOMAIN_LIST:+--domains $DOMAIN_LIST}"
+            "DOMAIN_LIST=\"{{ task_instance.xcom_pull(task_ids='resolve_domains')"
+            " | join(' ') }}\"; "
+            'uv run --locked arxiv-mrl merge --experiment "$MRL_EXPERIMENT" --domains $DOMAIN_LIST'
         ),
         cwd=str(ROOT),
         env={"MRL_EXPERIMENT": "{{ params.experiment }}"},
@@ -175,7 +197,7 @@ with DAG(
         )
         t_dedup >> t_split >> [t_vocab, t_labels] >> t_tensors
 
-    # Downstream: emit the processed_dataset Asset so encoder/benchmark. DAGs can be scheduled on it.
+    # Downstream: emit processed_dataset Asset for downstream DAGs
     emit = BashOperator(
         task_id="emit_dataset_asset",
         bash_command="echo 'processed_dataset ready'",
