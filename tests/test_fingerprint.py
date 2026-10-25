@@ -14,6 +14,7 @@ from arxiv_mrl.data.fingerprint import (
 
 # fingerprint()
 
+
 def test_fingerprint_same_inputs_same_result(tmp_path: Path) -> None:
     """Identical inputs → identical fingerprint."""
     f = tmp_path / "data.txt"
@@ -59,6 +60,7 @@ def test_fingerprint_length(tmp_path: Path) -> None:
 
 # artifact_exists()
 
+
 def test_artifact_exists_missing_dir(tmp_path: Path) -> None:
     stage = tmp_path / "stage"
     assert artifact_exists(stage, "abc") is False
@@ -84,6 +86,7 @@ def test_artifact_exists_matching_fingerprint(tmp_path: Path) -> None:
 
 # write_meta() / read_meta()
 
+
 def test_write_read_meta_round_trip(tmp_path: Path) -> None:
     stage = tmp_path / "mystage"
     write_meta(stage, "fp42", extra={"rows": 100, "split": "train"})
@@ -106,6 +109,7 @@ def test_write_meta_creates_dir(tmp_path: Path) -> None:
 
 
 # Cache invalidation integration
+
 
 def test_cache_invalidation_on_content_change(tmp_path: Path) -> None:
     """Changing the input file should make artifact_exists() return False."""
@@ -140,6 +144,7 @@ def test_cache_hit_identical_inputs(tmp_path: Path) -> None:
 
 
 # get_git_sha()
+
 
 def test_get_git_sha_returns_string_or_none() -> None:
     """get_git_sha should return a non-empty hex string or None."""
