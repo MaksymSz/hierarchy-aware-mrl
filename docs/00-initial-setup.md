@@ -75,7 +75,7 @@ airflow:
 	PATH="$(CURDIR)/$(AIRFLOW_ENV)/bin:$$PATH" $(AIRFLOW_ENV)/bin/airflow standalone
 
 airflow-trigger:
-	PATH="$(CURDIR)/$(AIRFLOW_ENV)/bin:$$PATH" $(AIRFLOW_ENV)/bin/airflow dags trigger arxiv_mrl_research --conf '{"experiment":"$(EXPERIMENT)"}'
+	PATH="$(CURDIR)/$(AIRFLOW_ENV)/bin:$$PATH" $(AIRFLOW_ENV)/bin/airflow dags trigger arxiv_data_pipeline --conf '{"experiment":"$(EXPERIMENT)","target_papers_per_domain":$(TARGET_PAPERS)}'
 ```
 
 ### Accessing Airflow Web UI

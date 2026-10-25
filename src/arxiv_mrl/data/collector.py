@@ -160,6 +160,8 @@ class ArxivCollector:
         self,
         resumption_token: str | None,
         oai_set: str | None = None,
+        from_date: str | None = None,
+        until_date: str | None = None,
     ) -> bytes:
         """Fetch an XML page from the OAI-PMH endpoint with retries and rate limiting.
 
@@ -168,11 +170,19 @@ class ArxivCollector:
             oai_set: Optional OAI-PMH ``set`` parameter (e.g. ``"cs"`` or
                 ``"cs:cs:LG"``).  Ignored once *resumption_token* is set
                 because the server already bakes the set into the token.
+            from_date: ISO-8601 date for the OAI-PMH ``from`` parameter
+                (sent on the *first* page only).
+            until_date: ISO-8601 date for the OAI-PMH ``until`` parameter
+                (sent on the *first* page only).
         """
         if resumption_token is None:
             params: dict[str, str] = {"verb": "ListRecords", "metadataPrefix": "arXiv"}
             if oai_set:
                 params["set"] = oai_set
+            if from_date:
+                params["from"] = from_date
+            if until_date:
+                params["until"] = until_date
         else:
             params = {"verb": "ListRecords", "resumptionToken": resumption_token}
 
@@ -211,6 +221,7 @@ class ArxivCollector:
 
         raise RuntimeError(f"Failed to fetch OAI page after {max_retries} attempts.")
 
+
     def harvest(
         self,
         root: Path,
@@ -218,6 +229,11 @@ class ArxivCollector:
         domain: str | None = None,
     ) -> list[Path]:
         """Step 1: Harvest raw XML pages via OAI-PMH and store them in data/raw/pages/.
+
+        Respects ``config.date_window`` (OAI ``from``/``until`` + post-filter on
+        ``submitted_at``) and ``config.per_category_cap`` (reject a record once
+        its primary category has been accepted *cap* times).  Accept/reject
+        counts per reason are written to the domain provenance file.
 
         Args:
             root: Repository root directory.
@@ -250,6 +266,19 @@ class ArxivCollector:
 
         oai_set: str | None = resolve_set(domain) if domain else None
 
+        from_date: str | None = None
+        until_date: str | None = None
+        if self.config.date_window is not None:
+            from_date = self.config.date_window.from_date
+            until_date = self.config.date_window.until_date
+
+        per_cat_cap: int = self.config.per_category_cap  # 0 means no cap
+        category_accept_counts: Counter[str] = Counter()
+
+        reject_out_of_window: int = 0
+        reject_cap: int = 0
+        accept_count: int = existing_records_count
+
         resumption_token: str | None = None
         if token_path.exists():
             checkpointed_tok = token_path.read_text(encoding="utf-8").strip()
@@ -261,15 +290,30 @@ class ArxivCollector:
                 )
 
         saved_pages: list[Path] = []
-        estimated_harvested = existing_records_count
+
+        _from_dt: datetime.date | None = None
+        _until_dt: datetime.date | None = None
+        if from_date:
+            _from_dt = datetime.date.fromisoformat(from_date)
+        if until_date:
+            _until_dt = datetime.date.fromisoformat(until_date)
 
         logger.info(
-            "[Step 1: Harvest | Domain=%s] Pulling XML pages from %s (target: %d, set=%s)",
+            "[Step 1: Harvest | Domain=%s] Pulling XML pages from %s (target: %d, set=%s, "
+            "date_window=%s/%s, per_cat_cap=%d)",
             domain_slug, self.config.metadata_url, target, oai_set or "(all)",
+            from_date or "*", until_date or "*", per_cat_cap,
         )
         has_more = True
-        while has_more and estimated_harvested < target:
-            xml_bytes = self._fetch_page(resumption_token, oai_set=oai_set)
+        is_first_page = resumption_token is None
+        while has_more and accept_count < target:
+            xml_bytes = self._fetch_page(
+                resumption_token,
+                oai_set=oai_set,
+                from_date=from_date if is_first_page else None,
+                until_date=until_date if is_first_page else None,
+            )
+            is_first_page = False
             content_md5 = hashlib.md5(xml_bytes).hexdigest()
             page_file = pages_dir / f"{content_md5}.xml"
             if not page_file.exists():
@@ -285,14 +329,34 @@ class ArxivCollector:
                 if token_path.exists():
                     token_path.unlink()
                 resumption_token = None
+                is_first_page = True
                 continue
             if error_code:
                 raise RuntimeError(f"OAI-PMH response returned error: {error_code}")
 
-            estimated_harvested += len(raw_records)
+            page_accepted = 0
+            for raw_id, raw_title, raw_abstract, submitted_at, primary_cat, cats in raw_records:
+                if accept_count >= target:
+                    break
+
+                if _from_dt is not None and submitted_at < _from_dt:
+                    reject_out_of_window += 1
+                    continue
+                if _until_dt is not None and submitted_at > _until_dt:
+                    reject_out_of_window += 1
+                    continue
+
+                if per_cat_cap > 0 and category_accept_counts[primary_cat] >= per_cat_cap:
+                    reject_cap += 1
+                    continue
+
+                category_accept_counts[primary_cat] += 1
+                accept_count += 1
+                page_accepted += 1
+
             logger.info(
-                "[Domain=%s] Fetched page %s (%d records parsed, total ~%d)",
-                domain_slug, page_file.name, len(raw_records), estimated_harvested,
+                "[Domain=%s] Fetched page %s (%d records parsed, %d accepted, total ~%d)",
+                domain_slug, page_file.name, len(raw_records), page_accepted, accept_count,
             )
 
             if next_token:
@@ -305,10 +369,32 @@ class ArxivCollector:
                 has_more = False
 
         logger.info(
-            "[Step 1: Harvest | Domain=%s] Complete. Cached pages: %d",
+            "[Step 1: Harvest | Domain=%s] Complete. Cached pages: %d. "
+            "Rejected (out-of-window): %d, Rejected (cap): %d",
             domain_slug, len(list(pages_dir.glob("*.xml"))),
+            reject_out_of_window, reject_cap,
         )
+
+        provenance_path = raw_dir / f"provenance_{domain_slug}.json"
+        provenance: dict[str, Any] = {
+            "source": self.config.source,
+            "metadata_url": self.config.metadata_url,
+            "domain": domain or "all",
+            "fetched_at_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            "target": target,
+            "accepted": accept_count,
+            "rejected_out_of_window": reject_out_of_window,
+            "rejected_cap": reject_cap,
+            "date_window": (
+                {"from": from_date, "until": until_date} if from_date else None
+            ),
+            "per_category_cap": per_cat_cap,
+            "category_accept_counts": dict(category_accept_counts.most_common(20)),
+        }
+        provenance_path.write_text(json.dumps(provenance, indent=2), encoding="utf-8")
+
         return sorted(pages_dir.glob("*.xml"))
+
 
     def extract_and_clean(
         self,
@@ -560,14 +646,25 @@ class ArxivCollector:
             raise ValueError(f"Unknown collection step: {step!r}")
 
     def _write_provenance(self, provenance_path: Path, total_records: int) -> None:
-        """Write provenance metadata to provenance_<domain>.json."""
+        """Write provenance metadata to provenance_<domain>.json.
+
+        Note: the per-domain provenance written during :meth:`harvest` already
+        includes reject counters.  This method is used by :meth:`build_manifest`
+        to record the final manifest count.
+        """
+        dw = self.config.date_window
         provenance = {
             "source": self.config.source,
             "metadata_url": self.config.metadata_url,
             "fetched_at_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
             "total_records": total_records,
+            "date_window": (
+                {"from": dw.from_date, "until": dw.until_date} if dw is not None else None
+            ),
+            "per_category_cap": self.config.per_category_cap,
         }
         provenance_path.write_text(json.dumps(provenance, indent=2), encoding="utf-8")
+
 
 
 def _domain_slug(domain: str | None) -> str:

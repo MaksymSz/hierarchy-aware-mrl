@@ -2,7 +2,7 @@
 
 import math
 import re
-from dataclasses import asdict, dataclass, fields
+from dataclasses import MISSING, Field, asdict, dataclass, field, fields
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
@@ -13,6 +13,14 @@ def safe_name(value: str) -> str:
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", value):
         raise ValueError(f"Unsafe artifact name: {value!r}")
     return value
+
+
+@dataclass(frozen=True)
+class DateWindowConfig:
+    """OAI-PMH date filter (inclusive).  Maps to ``date_window:`` in data.yaml."""
+
+    from_date: str  # ISO-8601, e.g. "2019-01-01"
+    until_date: str  # ISO-8601, e.g. "2024-12-31"
 
 
 @dataclass(frozen=True)
@@ -32,6 +40,16 @@ class DataConfig:
     deduplication: tuple[str, ...]
     max_tokens: int
     min_token_frequency: int
+    # Canonical domain list
+    domains: tuple[str, ...] = field(
+        default_factory=lambda: tuple(
+            ["cs", "math", "physics", "stat", "eess", "q-bio", "q-fin", "econ"]
+        )
+    )
+    # Date-windowed harvesting
+    date_window: DateWindowConfig | None = None
+    per_category_cap: int = 0
+    per_domain_target: int = 0
 
 
 @dataclass(frozen=True)
@@ -86,6 +104,11 @@ class ProjectConfig:
         return asdict(self)
 
 
+def _has_default(f: Field[Any]) -> bool:
+    """Return True if a dataclass field has a default value or factory."""
+    return f.default is not MISSING or f.default_factory is not MISSING
+
+
 def _section[ConfigSection: (DataConfig, ModelConfig, TrainingConfig, ExperimentConfig)](
     path: Path, cls: type[ConfigSection]
 ) -> ConfigSection:
@@ -93,15 +116,45 @@ def _section[ConfigSection: (DataConfig, ModelConfig, TrainingConfig, Experiment
         raw = yaml.safe_load(stream)
     if not isinstance(raw, dict):
         raise ValueError(f"{path}: expected a YAML mapping")
-    expected = {field.name for field in fields(cls)}
-    if set(raw) != expected:
-        raise ValueError(f"{path}: missing {expected - set(raw)}, unknown {set(raw) - expected}")
-    for field in fields(cls):
-        if field.type in (tuple[str, ...], tuple[int, ...], tuple[float, ...]):
-            if not isinstance(raw[field.name], list):
-                raise ValueError(f"{path}: {field.name} must be a list")
-            raw[field.name] = tuple(raw[field.name])
-    return cls(**raw)
+
+    all_fields = fields(cls)
+    required_names = {f.name for f in all_fields if not _has_default(f)}
+    optional_names = {f.name for f in all_fields if _has_default(f)}
+    all_names = required_names | optional_names
+
+    unknown = set(raw) - all_names
+    if unknown:
+        raise ValueError(f"{path}: unknown keys {sorted(unknown)}")
+    missing_required = required_names - set(raw)
+    if missing_required:
+        raise ValueError(f"{path}: missing required keys {sorted(missing_required)}")
+
+    for f in all_fields:
+        if f.name not in raw:
+            continue  # will use the field default
+        val = raw[f.name]
+        type_hint = f.metadata.get("type_hint", f.type)
+        if type_hint in (
+            "tuple[str, ...]",
+            "tuple[int, ...]",
+            "tuple[float, ...]",
+            tuple[str, ...],
+            tuple[int, ...],
+            tuple[float, ...],
+        ):
+            if not isinstance(val, list):
+                raise ValueError(f"{path}: {f.name} must be a list")
+            raw[f.name] = tuple(val)
+        elif f.name == "date_window" and isinstance(val, dict):
+            dw: dict[str, str] = {}
+            dw["from_date"] = str(val.get("from", val.get("from_date", "")))
+            dw["until_date"] = str(val.get("until", val.get("until_date", "")))
+            if not dw["from_date"] or not dw["until_date"]:
+                raise ValueError(f"{path}: date_window must have 'from' and 'until' keys")
+            raw[f.name] = DateWindowConfig(**dw)
+
+    kwargs = {f.name: raw[f.name] for f in all_fields if f.name in raw}
+    return cls(**kwargs)
 
 
 def _require(condition: bool, message: str) -> None:
@@ -248,5 +301,21 @@ def load_config(root: Path, experiment: str = "baseline") -> ProjectConfig:
     _require(
         isinstance(d.metadata_url, str) and d.metadata_url.startswith("https://"),
         "Metadata endpoint must use HTTPS",
+    )
+    _require(
+        bool(d.domains) and all(isinstance(dom, str) for dom in d.domains),
+        "domains must be a non-empty list of strings",
+    )
+    if d.date_window is not None:
+        _iso = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+        _require(
+            _iso.match(d.date_window.from_date) is not None
+            and _iso.match(d.date_window.until_date) is not None
+            and d.date_window.from_date <= d.date_window.until_date,
+            "date_window.from and date_window.until must be ISO-8601 dates with from ≤ until",
+        )
+    _require(
+        _integer(d.per_category_cap, 0) and _integer(d.per_domain_target, 0),
+        "per_category_cap and per_domain_target must be non-negative integers",
     )
     return config

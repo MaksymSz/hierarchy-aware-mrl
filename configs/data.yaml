@@ -13,3 +13,15 @@ date_field: submitted_at
 deduplication: [arxiv_id_without_version, normalized_text_hash]
 max_tokens: 512
 min_token_frequency: 2
+
+# Canonical domain list - the DAG reads this file to set its default domains param
+domains: [cs, math, physics, stat, eess, q-bio, q-fin, econ]
+
+# Date window - only papers with submitted_at inside [from, until] are kept
+date_window:
+  from: "2019-01-01"
+  until: "2024-12-31"
+
+# Per-category cap and per-domain target (0 = no cap)
+per_category_cap: 3000
+per_domain_target: 0

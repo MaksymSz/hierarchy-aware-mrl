@@ -14,6 +14,12 @@ from tqdm import tqdm
 
 from arxiv_mrl.data.collector import canonicalize_arxiv_id, clean_text
 from arxiv_mrl.data.dataset import PaperRecord, compose_text
+from arxiv_mrl.data.fingerprint import (
+    artifact_exists,
+    fingerprint,
+    get_git_sha,
+    write_meta,
+)
 from arxiv_mrl.data.taxonomy import Taxonomy
 from arxiv_mrl.utils.config import DataConfig
 
@@ -300,17 +306,28 @@ def preprocess(
     processed_dir.mkdir(parents=True, exist_ok=True)
 
     def _ensure_dedup() -> list[dict[str, Any]]:
-        if dedup_manifest_path.exists():
+        fp = fingerprint([raw_manifest_path], config)
+        if artifact_exists(interim_dir / "dedup", fp):
+            logger.info("Dedup cache hit (fp=%s); loading from disk.", fp)
             return _load_manifest_records(dedup_manifest_path)
         records = _load_manifest_records(raw_manifest_path)
         deduped = deduplicate_records(records)
         with dedup_manifest_path.open("w", encoding="utf-8") as mf:
             for item in deduped:
                 mf.write(json.dumps(item) + "\n")
+        write_meta(
+            interim_dir / "dedup",
+            fp,
+            git_sha=get_git_sha(root),
+            config=config,
+            extra={"input_rows": len(records), "output_rows": len(deduped)},
+        )
         return deduped
 
     def _ensure_split() -> pd.DataFrame:
-        if processed_pkl.exists():
+        fp = fingerprint([dedup_manifest_path, taxonomy_path], config)
+        if artifact_exists(processed_dir / "split", fp):
+            logger.info("[A3] Split cache hit (fp=%s); loading from disk.", fp)
             loaded_df: pd.DataFrame = pd.read_pickle(processed_pkl)
             return loaded_df
         deduped = _ensure_dedup()
@@ -324,6 +341,13 @@ def preprocess(
         with processed_jsonl.open("w", encoding="utf-8") as f:
             for _, row in df.iterrows():
                 f.write(json.dumps(row.to_dict()) + "\n")
+        write_meta(
+            processed_dir / "split",
+            fp,
+            git_sha=get_git_sha(root),
+            config=config,
+            extra={"row_counts": df["split"].value_counts().to_dict()},
+        )
         return df
 
     if step == "dedup":
