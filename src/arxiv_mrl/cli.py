@@ -2,26 +2,59 @@
 
 import argparse
 import dataclasses
+import json
 import logging
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
+import pandas as pd
 import yaml
 
 from arxiv_mrl.data.collector import ArxivCollector, merge_manifests
 from arxiv_mrl.data.domains import AVAILABLE_DOMAINS
+from arxiv_mrl.data.eda import generate_eda_report
+from arxiv_mrl.data.fingerprint import fingerprint
 from arxiv_mrl.data.preprocessing import preprocess
+from arxiv_mrl.data.validation import run_validation_cli
 from arxiv_mrl.evaluation.evaluator import evaluate
 from arxiv_mrl.training.trainer import Trainer
 from arxiv_mrl.utils.config import load_config
 from arxiv_mrl.utils.logging import configure_logging
 
 
+def _load_records(path: Path) -> list[dict[str, Any]]:
+    records: list[dict[str, Any]] = []
+    with path.open("r", encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if line:
+                records.append(json.loads(line))
+    return records
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="arXiv MRL research pipeline scaffold")
     parser.add_argument(
-        "stage",
-        choices=("validate", "collect", "merge", "preprocess", "train", "evaluate"),
+        "cmd",
+        metavar="stage",
+        choices=(
+            "validate",
+            "collect",
+            "merge",
+            "preprocess",
+            "train",
+            "evaluate",
+            "validate-data",
+            "eda",
+        ),
+        help="Pipeline command or stage to execute",
+    )
+    parser.add_argument(
+        "--stage",
+        choices=("raw", "processed"),
+        default="processed",
+        help="Target data stage for 'validate-data' (raw or processed)",
     )
     parser.add_argument(
         "--root", type=Path, default=Path.cwd(), help="Repository root with configs/"
@@ -49,6 +82,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             "vocab",
             "labels",
             "tensors",
+            "views",
+            "weights",
         ),
         default="all",
         help="Granular collection or preprocessing step to execute (for pipeline visualization)",
@@ -84,32 +119,104 @@ def main(argv: Sequence[str] | None = None) -> int:
         data_config = dataclasses.replace(data_config, target_papers=args.target_papers)
 
     configure_logging()
-    if args.stage == "validate" or args.validate_only:
+    cmd = args.cmd
+
+    if cmd == "validate" or args.validate_only:
         print(
             f"Validated {config.experiment.name}: {config.experiment.representation}, "
             f"dimensions={config.experiment.active_dimensions}, "
             f"hierarchy_aware={config.experiment.hierarchy_aware}"
         )
         return 0
-    logging.getLogger(__name__).info(
-        "Requested stage=%s experiment=%s", args.stage, args.experiment
-    )
-    if args.stage == "collect":
+
+    logging.getLogger(__name__).info("Requested cmd=%s experiment=%s", cmd, args.experiment)
+
+    if cmd == "collect":
         ArxivCollector(data_config).collect(
             root,
             target_papers=args.target_papers,
             step=args.step,
             domain=args.domain,
         )
-    elif args.stage == "merge":
+    elif cmd == "merge":
         domains = args.domains
         if not domains:
             parser.error("--domains is required for the 'merge' stage")
         merge_manifests(data_config, root, domains)
-    elif args.stage == "preprocess":
+    elif cmd == "preprocess":
         preprocess(data_config, root, step=args.step)
-    elif args.stage == "train":
+    elif cmd == "validate-data":
+        tax_path = root / data_config.taxonomy_file
+        tax_cats = (
+            set(json.loads(tax_path.read_text(encoding="utf-8")).keys())
+            if tax_path.exists()
+            else None
+        )
+        if args.stage == "raw":
+            raw_path = root / data_config.raw_dir / "manifest.jsonl"
+            if not raw_path.exists():
+                parser.error(f"Raw manifest not found: {raw_path}")
+            records = _load_records(raw_path)
+            return run_validation_cli("raw", records, taxonomy_categories=tax_cats)
+        else:
+            proc_path = root / data_config.processed_dir / "manifest.jsonl"
+            if not proc_path.exists():
+                parser.error(f"Processed manifest not found: {proc_path}")
+            records = _load_records(proc_path)
+            cr_path = root / data_config.processed_dir / "cleaning_report.json"
+            return run_validation_cli(
+                "processed",
+                records,
+                expected_ratios=data_config.split_ratios,
+                taxonomy_categories=tax_cats,
+                cleaning_report_path=cr_path if cr_path.exists() else None,
+            )
+    elif cmd == "eda":
+        proc_path = root / data_config.processed_dir / "manifest.jsonl"
+        if not proc_path.exists():
+            proc_path = root / data_config.raw_dir / "manifest.jsonl"
+        if not proc_path.exists():
+            parser.error(
+                f"No manifest found in {data_config.processed_dir} or {data_config.raw_dir}"
+            )
+        records = _load_records(proc_path)
+        cr_path = root / data_config.processed_dir / "cleaning_report.json"
+        cleaning_report: dict[str, Any] = {}
+        if cr_path.exists():
+            with cr_path.open(encoding="utf-8") as fh:
+                cleaning_report = json.load(fh)
+
+        views_tokens: dict[str, list[list[str]]] = {}
+        views_dir = root / data_config.processed_dir / "views"
+        if views_dir.exists():
+            for pfile in views_dir.glob("*.parquet"):
+                view_name = pfile.stem
+                df_v = pd.read_parquet(pfile)
+                if "tokens" in df_v.columns:
+                    views_tokens[view_name] = [list(tl) for tl in df_v["tokens"]]
+
+        if not views_tokens:
+            from arxiv_mrl.data.tokenization import TokenizerConfig, tokenize
+
+            t_cfg = TokenizerConfig()
+            raw_toks = [tokenize(str(r.get("abstract", "")), t_cfg) for r in records]
+            views_tokens["raw"] = raw_toks
+            views_tokens["neural"] = [[t.lower() for t in doc] for doc in raw_toks]
+            views_tokens["sparse"] = [[t.lower() for t in doc if t.isalpha()] for doc in raw_toks]
+
+        fp = fingerprint([proc_path], data_config)
+        out_dir = root / "outputs" / "reports" / fp / "eda"
+        generate_eda_report(
+            records=records,
+            cleaning_report=cleaning_report,
+            views_tokens=views_tokens,
+            output_dir=out_dir,
+            dataset_fingerprint=fp,
+        )
+        print(f"EDA report generated at: {out_dir / 'index.md'}")
+        return 0
+    elif cmd == "train":
         Trainer(config).fit(root)
-    elif args.stage == "evaluate":
+    elif cmd == "evaluate":
         evaluate(config, root, args.checkpoint)
     return 0

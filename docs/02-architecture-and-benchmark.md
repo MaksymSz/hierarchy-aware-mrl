@@ -89,13 +89,33 @@ For every $(n, d, c)$ cell, the following metrics are recorded on the held-out t
 To keep data harvesting, long-running neural network training, and downstream benchmarking isolated and modular, the pipeline is separated into **three dedicated Airflow DAGs** connected via **Airflow 3 Assets** (data-aware scheduling):
 
 ```mermaid
-flowchart LR
-    subgraph DAG1["DAG 1: arxiv_data_pipeline (Harvest & Preprocessing)"]
-        Ingest["ingest (mapped by domain)"]
+flowchart TD
+    subgraph DAG1["DAG 1: arxiv_data_pipeline (Harvest, Preprocessing & Quality Gates)"]
+        Ingest["ingest (dynamically mapped per domain)"]
         Merge["merge_manifests"]
-        Prep["preprocessing (dedup -> split -> vocab -> labels -> tensors)"]
+        ValRaw["validate_raw (Pandera RawManifestSchema)"]
+        Clean["clean_records (HTML/LaTeX/Regex cleaning funnel)"]
+        Dedup["deduplicate (2-pass canonical ID & text hash)"]
+        Split["chronological_split (per-domain 80/10/10 date split)"]
+        
+        subgraph ParallelPrep["Parallel Feature & Metadata Extraction"]
+            FitVocab["fit_vocabulary (train split only)"]
+            FitLabels["fit_label_maps (group/archive/category)"]
+            FitWeights["compute_class_weights (effective_number/inv_freq)"]
+            BuildViews["build_views (raw, neural, sparse, ngrams, stem)"]
+        end
+        
+        Tensors["cache_tensors (token_ids, masks, labels, POS BoW)"]
+        ValProc["validate_processed (Pandera ProcessedManifestSchema)"]
+        EDA["generate_eda_report (9 publication figures & markdown)"]
         EmitData["emit Asset('arxiv://processed_dataset')"]
-        Ingest --> Merge --> Prep --> EmitData
+
+        Ingest --> Merge --> ValRaw --> Clean --> Dedup --> Split
+        Split --> FitVocab --> Tensors
+        Split --> FitLabels --> Tensors
+        Split --> FitWeights --> Tensors
+        Split --> BuildViews --> Tensors
+        Tensors --> ValProc --> EDA --> EmitData
     end
 
     subgraph DAG2["DAG 2: arxiv_encoder_training (Neural Representation Learning)"]
@@ -122,7 +142,22 @@ flowchart LR
 
 ### 4.1 DAG 1: `arxiv_data_pipeline`
 - **Schedule**: On-demand / scheduled dataset refresh (`@weekly`).
-- **Purpose**: Harvests papers with date windowing (`date_window: {from: "2019-01-01", until: "2024-12-31"}`) and per-category caps, dynamically mapped across domains (`cs`, `math`, `physics`, `stat`, `eess`, `q-bio`, `q-fin`, `econ`). Performs deterministic 2-pass dedup and 80/10/10 chronological splits, builds tensor caches, and emits `Asset("arxiv://processed_dataset")`.
+- **Pipeline Stages**:
+  1. `ingest`: Harvests papers with date windowing (`date_window: {from: "2019-01-01", until: "2024-12-31"}`) and per-category caps, dynamically mapped across domains (`cs`, `math`, `physics`, `stat`, `eess`, `q-bio`, `q-fin`, `econ`).
+  2. `merge_manifests`: Combines individual domain manifests and writes `data/raw/manifest.jsonl`.
+  3. `validate_raw`: Quality gate checking raw JSONL records against Pandera `RawManifestSchema`.
+  4. `clean_records`: Applies cleaning rules (HTML unescaping, LaTeX placeholders, entity replacements, abstract length & non-English filtering) and produces `cleaning_report.json`.
+  5. `deduplicate`: Deterministic 2-pass deduplication (Pass 1: earliest canonical ID; Pass 2: normalized text SHA-256 hash).
+  6. `chronological_split`: Per-domain chronological 80/10/10 split with date tie preservation, preventing cross-domain temporal skew and data leakage.
+  7. `Parallel Feature Extraction`:
+     - `fit_vocabulary`: Builds vocabulary strictly on the train split (`vocabulary.txt`).
+     - `fit_label_maps`: Maps taxonomy groups, archives, and categories (`label_maps.json`).
+     - `compute_class_weights`: Computes hierarchical class weights via Effective Number of Samples ($\beta=0.999$) (`class_weights.json`).
+     - `build_views`: Tokenizes and generates 5 specialized text views (`raw`, `neural`, `sparse`, `sparse_ngrams`, `sparse_stem`) saved as Parquet artifacts.
+  8. `cache_tensors`: Tokenizes and pre-caches `[T]` token IDs, attention masks, hierarchical class targets, and POS bag-of-words vectors (`.pt` files) into `data/processed/tensors/{train,val,test}/`.
+  9. `validate_processed`: Quality gate validating the processed split manifest and label distributions via Pandera `ProcessedManifestSchema`.
+  10. `generate_eda_report`: Automatically compiles 9 publication-grade diagnostic plots (Zipf fit, LSA reconstruction, Jaccard vs. DF-bonus, cleaning funnel, etc.) and an interactive Markdown report at `outputs/reports/<fp>/eda/index.md`.
+  11. `emit_dataset_asset`: Emits Airflow 3 `Asset("arxiv://processed_dataset")`.
 
 ### 4.2 DAG 2: `arxiv_encoder_training`
 - **Schedule**: Event-driven on `Asset("arxiv://processed_dataset")`.
@@ -139,7 +174,53 @@ flowchart LR
 
 ---
 
-## 5. Implementation Roadmap
+## 5. Dataset Storage & Artifact Layout
+
+```text
+data/
+├── raw/
+│   ├── manifest.jsonl                  # Combined raw records index
+│   ├── provenance.json                 # Harvest parameters and timestamp
+│   ├── pages/<md5>.xml                 # Content-addressed XML pages
+│   └── records/<domain>/<id>.json      # Domain-scoped raw record JSON files
+├── interim/
+│   ├── abbreviations.json              # Domain abbreviation expansion rules
+│   ├── legacy_categories.json          # Historical arXiv category remappings
+│   └── taxonomy.json                   # Official hierarchical taxonomy (161 nodes)
+└── processed/
+    ├── cleaning_report.json            # Cleaning funnel statistics and record counts
+    ├── manifest.jsonl                  # Split and enriched record manifest
+    ├── manifest.pkl                    # Fast binary dataframe cache
+    ├── splits.parquet                  # Split assignments (arxiv_id, split_chrono, split_random)
+    ├── vocabulary.txt                  # Vocabulary fitted strictly on train split
+    ├── label_maps.json                 # Group, archive, and category integer mappings
+    ├── class_weights.json              # Hierarchy-level loss weights
+    ├── stopwords_domain.txt            # Corpus-derived domain stopwords
+    ├── views/                          # Specialized text views (Parquet)
+    │   ├── raw/{train,val,test}.parquet
+    │   ├── neural/{train,val,test}.parquet
+    │   ├── sparse/{train,val,test}.parquet
+    │   ├── sparse_ngrams/{train,val,test}.parquet
+    │   └── sparse_stem/{train,val,test}.parquet
+    └── tensors/                        # Fast PyTorch training tensors
+        ├── train/<idx>.pt
+        ├── val/<idx>.pt
+        └── test/<idx>.pt
+```
+
+---
+
+## 6. CLI Commands
+
+The pipeline includes a unified CLI (`arxiv-mrl`):
+- `arxiv-mrl collect [--step harvest|clean|manifest|all] [--domain <dom>] [--target-papers <N>]`: Granular OAI-PMH harvesting.
+- `arxiv-mrl preprocess [--step clean|dedup|split|vocab|labels|weights|views|tensors|all]`: Modular preprocessing execution.
+- `arxiv-mrl validate-data --stage {raw,processed}`: Quality gate validation of schemas and class distributions.
+- `arxiv-mrl eda`: Automated 9-figure corpus diagnostics and Markdown report generation.
+
+---
+
+## 7. Implementation Roadmap
 
 ### Milestone 1: Data Pipeline & Foundation (Complete)
 - [x] Issue 1.1: Resumable arXiv OAI-PMH collector with multi-domain fan-out.
@@ -148,14 +229,25 @@ flowchart LR
 - [x] Issue 1.4: `PaperDataset`, `collate_fn`, on-disk tensor caching, POS tag distribution.
 - [x] Foundation Fixes (A1–A5): Date-windowed (2019–2024) quota harvesting, fingerprinted cache invalidation (`data/fingerprint.py`), isolated fixture corpus (`tests/fixtures/mini_corpus.jsonl`), and decoupled Airflow 3 Asset architecture.
 
-### Milestone 2: Encoder & MRL Training (Issues 2.1 – 2.5)
+### Milestone 2: Advanced Preprocessing & Diagnostics (Phase B - Complete)
+- [x] Issue B1: Data cleaning module with cleaning funnel report (`src/arxiv_mrl/data/cleaning.py`).
+- [x] Issue B2: Pandera schema validation gates for raw and processed stages (`src/arxiv_mrl/data/validation.py`).
+- [x] Issue B3: Rule-based tokenizer with delimiter & compound handling (`src/arxiv_mrl/data/tokenization.py`).
+- [x] Issue B4: Multi-view text normalization pipelines (`raw`, `neural`, `sparse`, `sparse_ngrams`, `sparse_stem`) (`src/arxiv_mrl/data/text_pipeline.py`).
+- [x] Issue B5: Vocabulary statistics & Zipf analysis (`src/arxiv_mrl/data/eda.py`).
+- [x] Issue B6: Category normalization and legacy alias mapping (`src/arxiv_mrl/data/categories.py`).
+- [x] Issue B7: Stratified & domain-balanced chronological splitting (`src/arxiv_mrl/data/preprocessing.py`).
+- [x] Issue B8: Class imbalance weights via Effective Number of Samples (`src/arxiv_mrl/data/class_weights.py`).
+- [x] Issue B9: Automated 9-figure EDA report generation (`src/arxiv_mrl/data/eda.py`).
+
+### Milestone 3: Encoder & MRL Training (Issues 2.1 – 2.5)
 - [ ] Issue 2.1: `BiGRUAttentionEncoder` with masked additive attention pooling (`src/arxiv_mrl/models/encoder.py`).
 - [ ] Issue 2.2: Per-dimension, per-level classification heads (`src/arxiv_mrl/models/classification_heads.py`).
 - [ ] Issue 2.3: `PaperClassifier` MRL forward pass with prefix views (`src/arxiv_mrl/models/mrl.py`).
 - [ ] Issue 2.4: `ClassificationLoss` with taxonomy KL divergence & class imbalance weighting (`src/arxiv_mrl/training/losses.py`).
 - [ ] Issue 2.5: PyTorch Lightning `Trainer.fit()` module + dual MLflow & TensorBoard tracking (`src/arxiv_mrl/training/trainer.py`).
 
-### Milestone 3: Downstream Benchmark & Evaluation Grid (Issues 3.1 – 3.4 + Phase 2 Matrix)
+### Milestone 4: Downstream Benchmark & Evaluation Grid (Issues 3.1 – 3.4 + Phase 2 Matrix)
 - [ ] Issue 3.1 & 3.2: Classification, hierarchical consistency, and chunked retrieval metrics.
 - [ ] Baseline Encoders Module: `BoWEncoder`, `TFIDFEncoder`, `Word2VecEncoder`, `HuggingFaceEncoder` (`src/arxiv_mrl/embeddings/`).
 - [ ] Benchmark Runner: Grid execution script (`src/arxiv_mrl/evaluation/benchmark.py`) computing the $n \times d \times c$ matrix.

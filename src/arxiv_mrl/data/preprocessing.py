@@ -22,8 +22,22 @@ from arxiv_mrl.data.fingerprint import (
 )
 from arxiv_mrl.data.taxonomy import Taxonomy
 from arxiv_mrl.utils.config import DataConfig
+import yaml
+from arxiv_mrl.data.categories import CategoryNormalizer
+from arxiv_mrl.data.class_weights import compute_class_weights, save_class_weights
+from arxiv_mrl.data.cleaning import Cleaner, CleaningConfig
 
 logger = logging.getLogger(__name__)
+
+
+def _load_preprocessing_config(root: Path) -> dict[str, Any]:
+    path = root / "configs" / "preprocessing.yaml"
+    if not path.exists():
+        return {}
+    with path.open("r", encoding="utf-8") as f:
+        data = yaml.safe_load(f)
+        return data if isinstance(data, dict) else {}
+
 
 
 def deduplicate_records(
@@ -82,43 +96,107 @@ def deduplicate_records(
     return deduped
 
 
+def _extract_domain_partition(record: dict[str, Any], taxonomy: Taxonomy) -> str:
+    domain = record.get("domain")
+    if domain:
+        return str(domain).strip()
+    primary = str(record.get("primary_category", "")).strip()
+    if primary:
+        try:
+            path = taxonomy.path(primary)
+            grp = path[0]
+            if grp.startswith("g:"):
+                return grp[2:]
+            return grp
+        except (KeyError, ValueError):
+            pass
+        if "." in primary:
+            return primary.split(".")[0]
+        return primary
+    return "default"
+
+
 def split_records(
     records: list[dict[str, Any]],
     ratios: tuple[float, ...],
     taxonomy: Taxonomy,
+    seed: int = 42,
 ) -> pd.DataFrame:
-    """Chronologically split records into train/val/test respecting date boundaries."""
+    """Chronologically split records per domain/group into train/val/test respecting date boundaries."""
     if not records:
         raise ValueError("Cannot split empty records list")
 
-    sorted_records = sorted(
-        records,
-        key=lambda r: (str(r["submitted_at"]), canonicalize_arxiv_id(str(r["arxiv_id"]))),
-    )
+    by_domain: dict[str, list[dict[str, Any]]] = {}
+    for r in records:
+        dom = _extract_domain_partition(r, taxonomy)
+        by_domain.setdefault(dom, []).append(r)
 
-    n = len(sorted_records)
     train_ratio = ratios[0] if len(ratios) > 0 else 0.8
     val_ratio = ratios[1] if len(ratios) > 1 else 0.1
 
-    raw_train_cut = int(n * train_ratio)
-    raw_val_cut = int(n * (train_ratio + val_ratio))
+    assigned_records: list[dict[str, Any]] = []
 
-    train_cut = raw_train_cut
-    if 0 < train_cut < n:
-        boundary_date = str(sorted_records[train_cut - 1]["submitted_at"])
-        while train_cut < n and str(sorted_records[train_cut]["submitted_at"]) == boundary_date:
-            train_cut += 1
+    for dom, dom_records in by_domain.items():
+        sorted_dom = sorted(
+            dom_records,
+            key=lambda r: (str(r["submitted_at"]), canonicalize_arxiv_id(str(r["arxiv_id"]))),
+        )
+        n_dom = len(sorted_dom)
+        raw_train_cut = max(1, int(n_dom * train_ratio)) if n_dom >= 1 and train_ratio > 0 else 0
+        raw_val_cut = (
+            max(raw_train_cut, int(n_dom * (train_ratio + val_ratio))) if n_dom >= 1 else 0
+        )
 
-    val_cut = max(train_cut, raw_val_cut)
-    if train_cut < val_cut < n:
-        boundary_date = str(sorted_records[val_cut - 1]["submitted_at"])
-        while val_cut < n and str(sorted_records[val_cut]["submitted_at"]) == boundary_date:
-            val_cut += 1
+        train_cut = raw_train_cut
+        if 0 < train_cut < n_dom:
+            boundary_date = str(sorted_dom[train_cut - 1]["submitted_at"])
+            candidate = train_cut
+            while candidate < n_dom and str(sorted_dom[candidate]["submitted_at"]) == boundary_date:
+                candidate += 1
+            if candidate < n_dom:
+                train_cut = candidate
+
+        val_cut = max(train_cut, raw_val_cut)
+        if train_cut < val_cut < n_dom:
+            boundary_date = str(sorted_dom[val_cut - 1]["submitted_at"])
+            candidate = val_cut
+            while candidate < n_dom and str(sorted_dom[candidate]["submitted_at"]) == boundary_date:
+                candidate += 1
+            if candidate < n_dom:
+                val_cut = candidate
+
+        for idx, r in enumerate(sorted_dom):
+            split_chrono = "train" if idx < train_cut else ("val" if idx < val_cut else "test")
+            r_copy = dict(r)
+            r_copy["split"] = split_chrono
+            r_copy["split_chrono"] = split_chrono
+            assigned_records.append(r_copy)
+
+    rng = random.Random(seed)
+    by_cat: dict[str, list[dict[str, Any]]] = {}
+    for r in assigned_records:
+        cat = str(r.get("primary_category", "unknown"))
+        by_cat.setdefault(cat, []).append(r)
+
+    random_split_map: dict[str, str] = {}
+    for cat, cat_records in by_cat.items():
+        shuffled = list(cat_records)
+        rng.shuffle(shuffled)
+        n_c = len(shuffled)
+        c_train = max(1, int(n_c * train_ratio)) if n_c >= 1 and train_ratio > 0 else 0
+        c_val = max(c_train, int(n_c * (train_ratio + val_ratio))) if n_c >= 1 else 0
+        for idx, r in enumerate(shuffled):
+            cid = str(r["arxiv_id"])
+            s_rand = "train" if idx < c_train else ("val" if idx < c_val else "test")
+            random_split_map[cid] = s_rand
+
+    sorted_records = sorted(
+        assigned_records,
+        key=lambda r: (str(r["submitted_at"]), canonicalize_arxiv_id(str(r["arxiv_id"]))),
+    )
 
     rows: list[dict[str, Any]] = []
-    for idx, r in enumerate(tqdm(sorted_records, desc="Enriching & Splitting records")):
-        split = "train" if idx < train_cut else ("val" if idx < val_cut else "test")
-
+    for r in tqdm(sorted_records, desc="Enriching & Splitting records"):
         submitted = r["submitted_at"]
         if isinstance(submitted, str):
             sub_date = date.fromisoformat(submitted[:10])
@@ -157,7 +235,9 @@ def split_records(
         row["num_tokens"] = num_tokens
         row["title_length"] = title_length
         row["category_depth"] = category_depth
-        row["split"] = split
+        row["split"] = r["split"]
+        row["split_chrono"] = r["split"]
+        row["split_random"] = random_split_map.get(str(r["arxiv_id"]), r["split"])
         rows.append(row)
 
     df = pd.DataFrame(rows)
@@ -279,6 +359,77 @@ def _load_manifest_records(manifest_path: Path) -> list[dict[str, Any]]:
     return records
 
 
+def build_views(
+    df: pd.DataFrame,
+    root: Path,
+    output_dir: Path,
+) -> dict[str, Path]:
+    """Tokenize abstracts, fit text pipeline on train split, and persist views to parquet."""
+    from arxiv_mrl.data.text_pipeline import TextPipeline
+    from arxiv_mrl.data.tokenization import TokenizerConfig, tokenize
+
+    pre_cfg = _load_preprocessing_config(root)
+    tok_kwargs = pre_cfg.get("tokenizer", {})
+    tok_cfg = TokenizerConfig(**tok_kwargs)
+    pipe = TextPipeline(pre_cfg)
+
+    records = [dict(r) for r in df.to_dict("records")]
+    token_lists = [tokenize(str(r.get("abstract", "")), tok_cfg) for r in records]
+
+    train_indices = [i for i, r in enumerate(records) if r.get("split") == "train"]
+    train_tokens = [token_lists[i] for i in train_indices]
+    pipe.fit(train_tokens)
+
+    views_batch = pipe.transform_batch(token_lists)
+
+    views_dir = output_dir / "views"
+    views_dir.mkdir(parents=True, exist_ok=True)
+    saved_paths: dict[str, Path] = {}
+
+    ids = [str(r["arxiv_id"]) for r in records]
+    splits = [str(r.get("split", "train")) for r in records]
+
+    for view_name, transformed_tokens in views_batch.items():
+        v_df = pd.DataFrame(
+            {
+                "arxiv_id": ids,
+                "split": splits,
+                "tokens": transformed_tokens,
+            }
+        )
+        v_path = views_dir / f"{view_name}.parquet"
+        v_df.to_parquet(v_path, index=False)
+        saved_paths[view_name] = v_path
+
+    pipe.save_domain_stopwords(output_dir)
+
+    val_indices = [i for i, r in enumerate(records) if r.get("split") == "val"]
+    val_tokens = [token_lists[i] for i in val_indices]
+    train_vocab = {tok for doc in train_tokens for tok in doc}
+    report = pipe.views_report(val_tokens, train_vocab=train_vocab)
+    report_path = output_dir / "views_report.json"
+    report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
+
+    return saved_paths
+
+
+def _clean_raw_records(
+    raw_records: list[dict[str, Any]],
+    root: Path,
+    output_report_path: Path,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    pre_cfg = _load_preprocessing_config(root)
+    if "cleaning" in pre_cfg:
+        c_kwargs = pre_cfg["cleaning"]
+        c_cfg = CleaningConfig(**c_kwargs)
+    else:
+        c_cfg = CleaningConfig()
+    cleaner = Cleaner(c_cfg)
+    cleaned = cleaner.run(raw_records)
+    cleaner.save_report(output_report_path)
+    return cleaned, cleaner.report()
+
+
 def preprocess(
     config: DataConfig,
     root: Path,
@@ -338,6 +489,9 @@ def preprocess(
         tax = Taxonomy.from_json(taxonomy_path)
         df = split_records(deduped, config.split_ratios, tax)
         df.to_pickle(processed_pkl)
+        df[["arxiv_id", "split_chrono", "split_random"]].to_parquet(
+            processed_dir / "splits.parquet", index=False
+        )
         with processed_jsonl.open("w", encoding="utf-8") as f:
             for _, row in df.iterrows():
                 f.write(json.dumps(row.to_dict()) + "\n")
@@ -350,7 +504,16 @@ def preprocess(
         )
         return df
 
-    if step == "dedup":
+    if step == "clean":
+        records = _load_manifest_records(raw_manifest_path)
+        cleaned, _ = _clean_raw_records(records, root, processed_dir / "cleaning_report.json")
+        clean_manifest_path = interim_dir / "cleaned_manifest.jsonl"
+        with clean_manifest_path.open("w", encoding="utf-8") as mf:
+            for item in cleaned:
+                mf.write(json.dumps(item) + "\n")
+        return clean_manifest_path
+
+    elif step == "dedup":
         records = _load_manifest_records(raw_manifest_path)
         deduped = deduplicate_records(records)
         with dedup_manifest_path.open("w", encoding="utf-8") as mf:
@@ -374,6 +537,25 @@ def preprocess(
         tax = Taxonomy.from_json(taxonomy_path)
         fit_label_maps(df, tax, label_maps_path)
         return label_maps_path
+
+    elif step == "weights":
+        df = _ensure_split()
+        pre_cfg = _load_preprocessing_config(root)
+        imb_cfg = pre_cfg.get("imbalance", {})
+        method = imb_cfg.get("class_weight", "effective_number")
+        beta = float(imb_cfg.get("effective_number_beta", 0.999))
+        weights_records: list[dict[str, Any]] = [
+            {str(k): v for k, v in r.items()} for r in df.to_dict("records")
+        ]
+        weights_data = compute_class_weights(weights_records, method=method, beta=beta)
+        weights_path = processed_dir / "class_weights.json"
+        save_class_weights(weights_data, weights_path)
+        return weights_path
+
+    elif step == "views":
+        df = _ensure_split()
+        build_views(df, root, processed_dir)
+        return processed_dir / "views"
 
     elif step == "tensors":
         from arxiv_mrl.data.dataset import build_tensor_cache
@@ -403,6 +585,9 @@ def preprocess(
         tax = Taxonomy.from_json(taxonomy_path)
         df = split_records(deduped, config.split_ratios, tax)
         df.to_pickle(processed_pkl)
+        df[["arxiv_id", "split_chrono", "split_random"]].to_parquet(
+            processed_dir / "splits.parquet", index=False
+        )
         with processed_jsonl.open("w", encoding="utf-8") as f:
             for _, row in df.iterrows():
                 f.write(json.dumps(row.to_dict()) + "\n")
@@ -411,11 +596,24 @@ def preprocess(
 
         fit_label_maps(df, tax, label_maps_path)
 
+        pre_cfg = _load_preprocessing_config(root)
+        imb_cfg = pre_cfg.get("imbalance", {})
+        method = imb_cfg.get("class_weight", "effective_number")
+        beta = float(imb_cfg.get("effective_number_beta", 0.999))
+        all_weights_records: list[dict[str, Any]] = [
+            {str(k): v for k, v in r.items()} for r in df.to_dict("records")
+        ]
+        weights_data = compute_class_weights(all_weights_records, method=method, beta=beta)
+        save_class_weights(weights_data, processed_dir / "class_weights.json")
+
         from arxiv_mrl.data.dataset import build_tensor_cache
 
         build_tensor_cache(config, root)
+
+        build_views(df, root, processed_dir)
 
         return processed_jsonl
 
     else:
         raise ValueError(f"Unknown preprocessing step: {step!r}")
+

@@ -210,12 +210,17 @@ Implementation: [`src/arxiv_mrl/data/preprocessing.py`](file:///Users/podgorskip
    ```
    If distinct canonical IDs share identical content, only the lowest ID with the earliest date is retained.
 
-### 6.2 Strict Chronological Splitting (80 / 10 / 10)
-- Records are sorted strictly by `submitted_at`.
-- **Date-Boundary Tie Preservation**: If papers share the same `submitted_at` on a split boundary (e.g. between train and validation), all papers on that date are placed together in the earlier split. This guarantees **zero future-data leakage**.
+### 6.2 Per-Domain Chronological Splitting (80 / 10 / 10)
+- Different arXiv domains exhibit vastly different publication volumes (e.g. `cs` generates 100k+ papers in 2 years, while `econ` requires 5+ years to reach thousands).
+- A global chronological sort would place all early dates into `train` (absorbing high-volume domains) and later dates into `test` (over-representing low-volume domains).
+- **Domain-Partitioned Chronological Split**:
+  - Records are grouped by top-level domain (`cs`, `math`, `physics`, etc.).
+  - Within each domain, records are sorted strictly chronologically by `submitted_at`.
+  - An 80 / 10 / 10 split is applied per domain with **date-boundary tie preservation**: any papers sharing the identical submission date on a split cut are grouped together into the earlier partition to prevent future-data leakage.
+  - A secondary stratified random split (`split_random`) is also computed and stored in `data/processed/splits.parquet` for temporal vs. random generalization comparisons.
 
 ### 6.3 Train-Only Vocabulary Fitting
-- Vocabulary is constructed **strictly from the training split**.
+- Vocabulary is constructed **strictly from the training split** to prevent data leakage.
 - Words below `min_token_frequency` (default: 2) are mapped to `<unk>`.
 - Persisted to `data/processed/vocabulary.txt` in the standard format:
   ```text
@@ -224,7 +229,38 @@ Implementation: [`src/arxiv_mrl/data/preprocessing.py`](file:///Users/podgorskip
   <word_2>;<total_count>;<doc_count>
   ```
 
-### 6.4 On-Disk Pre-Tokenized Tensor Caching
+### 6.4 Multi-View Text Pipeline & Feature Normalization
+The corpus is normalized into 5 distinct text views saved as Parquet tables in `data/processed/views/`:
+1. `raw`: Original text cleaned of HTML/Unicode artifacts (used for pretrained transformers).
+2. `neural`: Lowercased text retaining stopwords, punctuation, and syntax (used for BiGRU and Word2Vec).
+3. `sparse`: Lowercased, punctuation removed, stopwords filtered, lemmatized with WordNet POS tags (used for TF-IDF and SVD).
+4. `sparse_ngrams`: Sparse view extended with statistical bigram collocations discovered via Gensim Phrases.
+5. `sparse_stem`: Sparse view using Snowball stemming instead of lemmatization (for morphological ablations).
+
+### 6.5 Class Imbalance Weighting
+To combat extreme arXiv category imbalance:
+- Computes class weights at Group, Archive, and Category taxonomy tiers using the **Effective Number of Samples** formulation (Cui et al., 2019):
+  $$E_n = \frac{1 - \beta}{1 - \beta^n}, \quad w_c = \frac{E_{n_c}}{\sum_j E_{n_j}}$$
+- Saved to `data/processed/class_weights.json` for loss weighting during training.
+
+### 6.6 Pandera Schema Validation Gates
+Quality gates are enforced via Pandera schemas:
+- `validate_raw`: Checks `RawManifestSchema` for field existence, ISO dates, and non-empty categories.
+- `validate_processed`: Checks `ProcessedManifestSchema` for valid split assignments, token counts, and label taxonomy integrity.
+
+### 6.7 Automated EDA & Corpus Diagnostics
+- `arxiv-mrl eda` generates 9 publication-grade figures and an interactive Markdown diagnostic report at `outputs/reports/<fp>/eda/index.md`:
+  - Cleaning funnel and filter drop counts
+  - Domain vs. split quotas and year coverage
+  - Heavy-tailed class frequency distributions
+  - Token length distributions across text views
+  - Zipf rank-frequency log-log regression and anomalous outlier detection
+  - Category vocabulary similarity (Jaccard vs. DF-bonus)
+  - Top TF-IDF distinctive terms per scientific domain
+  - Truncated SVD / LSA reconstruction RMSE and explained variance vs. dimension $k$
+  - Multi-label category co-occurrence matrix
+
+### 6.8 On-Disk Pre-Tokenized Tensor Caching
 - To maximize training throughput and eliminate redundant tokenization overhead across epochs:
   - Text is formatted via `compose_text(paper)` (`"<title>\n\n<abstract>"`).
   - Pre-tokenized sequences (`token_ids: [T]`, `attention_mask: [T]`), encoded multi-level target indices, and POS-tag distribution vectors (`pos_bow`) are saved directly to:

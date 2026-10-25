@@ -1,0 +1,74 @@
+cleaning:
+  min_abstract_tokens: 20
+  max_abstract_tokens: 600
+  drop_withdrawn: true
+  english_only: true
+  english_stopword_threshold: 0.15
+  latex: placeholder # placeholder | strip | keep
+  replace:
+    url: "<url>"
+    email: "<email>"
+    arxiv_id: "<arxiv>"
+    doi: "<doi>"
+    number: "<num>"
+
+categories:
+  resolve_aliases: true
+  legacy_map: data/interim/legacy_categories.json
+  min_support_train: 50
+  rare_policy: merge_to_parent  # merge_to_parent | drop | keep
+
+tokenizer:
+  keep_numeric_punct: true
+  abbreviations:
+    - "e.g."
+    - "i.e."
+    - "et al."
+    - "etc."
+    - "fig."
+    - "eq."
+    - "vs."
+    - "resp."
+    - "cf."
+    - "approx."
+    - "w.r.t."
+    - "i.i.d."
+    - "s.t."
+    - "a.k.a."
+  keep_internal_apostrophes: true
+  hyphens: keep_compounds # keep_compounds | split | split_numeric_ranges
+
+views:
+  raw: []
+  neural: [lowercase]
+  sparse: [lowercase, remove_punct, remove_stopwords, lemmatize_pos]
+  sparse_stem: [lowercase, remove_punct, remove_stopwords, stem_snowball]
+  sparse_ngrams: [lowercase, remove_punct, remove_stopwords, lemmatize_pos, phrases]
+
+stopwords:
+  base: nltk_english
+  domain_df_threshold: 0.30
+  extra:
+    - paper
+    - propose
+    - proposed
+    - show
+    - result
+    - results
+    - approach
+    - method
+    - study
+    - work
+    - use
+    - used
+    - present
+    - we
+
+abbreviation_expansion: data/interim/abbreviations.json
+
+spelling_correction: false
+
+imbalance:
+  class_weight: effective_number # none | balanced | effective_number
+  effective_number_beta: 0.999
+  train_cap_per_class: null

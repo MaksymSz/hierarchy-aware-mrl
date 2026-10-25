@@ -56,6 +56,12 @@ class Taxonomy:
             path.append(node.id)
         return tuple(reversed(path))
 
+    @property
+    def categories(self) -> set[str]:
+        """Return the set of all category node IDs."""
+        return {node.id for node in self._nodes.values() if node.level == "category"}
+
+
     @classmethod
     def from_json(cls, path: Path) -> "Taxonomy":
         """Read {source, version, nodes:[{id, level, parent}]} taxonomy artifact."""

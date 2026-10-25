@@ -78,14 +78,23 @@ def test_data_pipeline_dag_preprocessing_task_dependencies() -> None:
     spec.loader.exec_module(module)
     dag = module.dag
 
+    assert dag.get_task("merge_manifests").downstream_task_ids == {"validate_raw"}
+    assert dag.get_task("validate_raw").downstream_task_ids == {"clean_records"}
+    assert dag.get_task("clean_records").downstream_task_ids == {"deduplicate"}
     assert dag.get_task("deduplicate").downstream_task_ids == {"chronological_split"}
     assert dag.get_task("chronological_split").downstream_task_ids == {
         "fit_vocabulary",
         "fit_label_maps",
+        "compute_class_weights",
+        "build_views",
     }
     assert dag.get_task("fit_vocabulary").downstream_task_ids == {"cache_tensors"}
     assert dag.get_task("fit_label_maps").downstream_task_ids == {"cache_tensors"}
-    assert dag.get_task("cache_tensors").downstream_task_ids == {"emit_dataset_asset"}
+    assert dag.get_task("compute_class_weights").downstream_task_ids == {"cache_tensors"}
+    assert dag.get_task("build_views").downstream_task_ids == {"cache_tensors"}
+    assert dag.get_task("cache_tensors").downstream_task_ids == {"validate_processed"}
+    assert dag.get_task("validate_processed").downstream_task_ids == {"generate_eda_report"}
+    assert dag.get_task("generate_eda_report").downstream_task_ids == {"emit_dataset_asset"}
 
 
 @pytest.mark.airflow

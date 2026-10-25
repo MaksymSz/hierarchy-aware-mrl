@@ -139,12 +139,24 @@ with DAG(
         ),
     )
 
+    validate_raw = BashOperator(
+        task_id="validate_raw",
+        bash_command=(
+            'uv run --locked arxiv-mrl validate-data --stage raw --experiment "$MRL_EXPERIMENT"'
+        ),
+        cwd=str(ROOT),
+        env={"MRL_EXPERIMENT": "{{ params.experiment }}"},
+        append_env=True,
+        skip_on_exit_code=None,
+        doc_md="Validate raw merged manifest: types, non-null, date format, category non-empty.",
+    )
+
     # Preprocessing TaskGroup
     from airflow.sdk import TaskGroup
 
     with TaskGroup(
         "preprocessing",
-        tooltip="Deduplication, chronological split, vocabulary, and label maps",
+        tooltip="Cleaning, deduplication, chronological split, views, vocab, labels, weights",
         prefix_group_id=False,
     ) as preprocess_group:
         _prep_env = {"MRL_EXPERIMENT": "{{ params.experiment }}"}
@@ -155,6 +167,14 @@ with DAG(
             "skip_on_exit_code": None,
         }
 
+        t_clean = BashOperator(
+            task_id="clean_records",
+            bash_command=(
+                'uv run --locked arxiv-mrl preprocess --experiment "$MRL_EXPERIMENT" --step clean'
+            ),
+            doc_md="Clean LaTeX, HTML entities, placeholders, filter withdrawn and non-English.",
+            **_prep_common,
+        )
         t_dedup = BashOperator(
             task_id="deduplicate",
             bash_command=(
@@ -187,6 +207,22 @@ with DAG(
             doc_md="Fit group/archive/category label maps on train split only.",
             **_prep_common,
         )
+        t_weights = BashOperator(
+            task_id="compute_class_weights",
+            bash_command=(
+                'uv run --locked arxiv-mrl preprocess --experiment "$MRL_EXPERIMENT" --step weights'
+            ),
+            doc_md="Compute effective-number class weights (Cui et al. 2019) on train counts.",
+            **_prep_common,
+        )
+        t_views = BashOperator(
+            task_id="build_views",
+            bash_command=(
+                'uv run --locked arxiv-mrl preprocess --experiment "$MRL_EXPERIMENT" --step views'
+            ),
+            doc_md="Build multi-view token representations (raw, neural, sparse, etc.) as parquet.",
+            **_prep_common,
+        )
         t_tensors = BashOperator(
             task_id="cache_tensors",
             bash_command=(
@@ -195,7 +231,30 @@ with DAG(
             doc_md="Build per-example tensor cache from the processed manifest.",
             **_prep_common,
         )
-        t_dedup >> t_split >> [t_vocab, t_labels] >> t_tensors
+        t_clean >> t_dedup >> t_split >> [t_vocab, t_labels, t_weights, t_views] >> t_tensors
+
+    validate_processed = BashOperator(
+        task_id="validate_processed",
+        bash_command=(
+            "uv run --locked arxiv-mrl validate-data --stage processed "
+            '--experiment "$MRL_EXPERIMENT"'
+        ),
+        cwd=str(ROOT),
+        env={"MRL_EXPERIMENT": "{{ params.experiment }}"},
+        append_env=True,
+        skip_on_exit_code=None,
+        doc_md="Quality gate: Pandera schema, split ratios +/-2%, no leakage, taxonomy checks.",
+    )
+
+    eda_report = BashOperator(
+        task_id="generate_eda_report",
+        bash_command='uv run --locked arxiv-mrl eda --experiment "$MRL_EXPERIMENT"',
+        cwd=str(ROOT),
+        env={"MRL_EXPERIMENT": "{{ params.experiment }}"},
+        append_env=True,
+        skip_on_exit_code=None,
+        doc_md="Generate automated EDA report and 9 diagnostic figures under outputs/reports/.",
+    )
 
     # Downstream: emit processed_dataset Asset for downstream DAGs
     emit = BashOperator(
@@ -208,4 +267,4 @@ with DAG(
         ),
     )
 
-    ingest >> merge >> preprocess_group >> emit
+    ingest >> merge >> validate_raw >> preprocess_group >> validate_processed >> eda_report >> emit

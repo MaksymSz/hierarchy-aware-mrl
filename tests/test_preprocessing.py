@@ -134,6 +134,58 @@ def test_chronological_split_date_boundaries(sample_taxonomy: Taxonomy) -> None:
     assert len(tie_splits) == 1
 
 
+def test_per_domain_chronological_splitting(sample_taxonomy: Taxonomy) -> None:
+    """When domains have disjoint harvest date windows, each domain still gets 80/10/10
+    representation.
+    """
+    # cs papers harvested exclusively in early 2019
+    cs_records = [
+        {
+            "arxiv_id": f"cs_{i:03d}",
+            "title": f"CS Paper {i}",
+            "abstract": f"Abstract for cs paper {i}",
+            "submitted_at": f"2019-01-{(i % 28) + 1:02d}",
+            "primary_category": "cs.LG",
+            "categories": ["cs.LG"],
+            "domain": "cs",
+        }
+        for i in range(100)
+    ]
+    # econ papers harvested exclusively in late 2021
+    econ_records = [
+        {
+            "arxiv_id": f"econ_{i:03d}",
+            "title": f"Econ Paper {i}",
+            "abstract": f"Abstract for econ paper {i}",
+            "submitted_at": f"2021-10-{(i % 28) + 1:02d}",
+            "primary_category": "econ.EM",
+            "categories": ["econ.EM"],
+            "domain": "econ",
+        }
+        for i in range(100)
+    ]
+    all_records = cs_records + econ_records
+
+    df = split_records(all_records, (0.8, 0.1, 0.1), sample_taxonomy)
+
+    for dom in ("cs", "econ"):
+        sub = df[df["domain"] == dom]
+        split_counts = sub["split"].value_counts().to_dict()
+        assert split_counts.get("train", 0) == pytest.approx(80, abs=3)
+        assert split_counts.get("val", 0) == pytest.approx(10, abs=3)
+        assert split_counts.get("test", 0) == pytest.approx(10, abs=3)
+
+        train_max = sub[sub["split"] == "train"]["submitted_at"].max()
+        val_min = sub[sub["split"] == "val"]["submitted_at"].min()
+        val_max = sub[sub["split"] == "val"]["submitted_at"].max()
+        test_min = sub[sub["split"] == "test"]["submitted_at"].min()
+        assert train_max <= val_min
+        assert val_max <= test_min
+
+    assert "split_chrono" in df.columns
+    assert "split_random" in df.columns
+
+
 def test_vocabulary_and_label_maps(tmp_path: Path, sample_taxonomy: Taxonomy) -> None:
     records = [
         {
