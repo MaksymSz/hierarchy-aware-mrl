@@ -1,0 +1,6 @@
+dimensions: [32, 64, 128, 256, 384, 512]
+probe_c: 1.0
+probe_max_iter: 200
+results_dir: outputs/results
+embeddings_dir: outputs/embeddings
+mlflow_experiment: arxiv-mrl

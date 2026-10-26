@@ -17,6 +17,7 @@ from arxiv_mrl.data.eda import generate_eda_report
 from arxiv_mrl.data.fingerprint import fingerprint
 from arxiv_mrl.data.preprocessing import preprocess
 from arxiv_mrl.data.validation import run_validation_cli
+from arxiv_mrl.embeddings.registry import EMBEDDERS
 from arxiv_mrl.evaluation.evaluator import evaluate
 from arxiv_mrl.training.pretrain import Pretrainer, find_latest_pretrain_checkpoint
 from arxiv_mrl.training.trainer import Trainer
@@ -72,7 +73,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="'train' only: start the encoder from a contrastive pre-training checkpoint "
         "('latest' = newest pretrain run of this experiment)",
     )
-    parser.add_argument("--checkpoint", type=Path, help="Explicit checkpoint for future evaluation")
+    parser.add_argument(
+        "--checkpoint",
+        type=Path,
+        help="Explicit checkpoint for 'evaluate' (default: newest run of the experiment)",
+    )
+    parser.add_argument(
+        "--embedder",
+        choices=EMBEDDERS,
+        default=None,
+        help="'evaluate' only: score a baseline embedder instead of a trained checkpoint",
+    )
     parser.add_argument(
         "--target-papers",
         type=int,
@@ -239,5 +250,5 @@ def main(argv: Sequence[str] | None = None) -> int:
         best = Trainer(config).fit(root, init_from=init_from)
         print(f"Best checkpoint: {best}")
     elif cmd == "evaluate":
-        print(f"Metrics written to: {evaluate(config, root, args.checkpoint)}")
+        print(f"Metrics written to: {evaluate(config, root, args.checkpoint, args.embedder)}")
     return 0

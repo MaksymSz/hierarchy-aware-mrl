@@ -161,7 +161,11 @@ def test_evaluate_writes_metrics_for_every_width(tmp_path: Path) -> None:
     assert metrics["experiment"] == "hierarchy_mrl" and metrics["split"] == "test"
     assert metrics["num_test_papers"] == 10
     assert metrics["retrieval_corpus"] == {"split": "train", "num_papers": 40}
-    assert set(metrics["widths"]) == {"32", "64", "128", "256", "512"}
+    assert set(metrics["widths"]) == {"32", "64", "128", "256", "384", "512"}
+    assert metrics["schema_version"] == 2 and metrics["model"] == "hierarchy_mrl"
+    assert metrics["model_family"] == "neural"
+    standard = tmp_path / "outputs" / "results" / "hierarchy_mrl" / "metrics.json"
+    assert json.loads(standard.read_text(encoding="utf-8")) == metrics
     assert metrics["latency_us_per_paper"] > 0
     for dim, entry in metrics["widths"].items():
         for key in ("accuracy", "macro_f1", "micro_f1", "top3_accuracy", "group_accuracy"):
@@ -169,6 +173,7 @@ def test_evaluate_writes_metrics_for_every_width(tmp_path: Path) -> None:
         assert 0.0 <= entry["hierarchical_consistency"] <= 1.0
         assert entry["top3_accuracy"] >= entry["accuracy"]
         assert entry["embedding_bytes_per_paper"] == int(dim) * 4
+        assert entry["classifier"] == ("probe" if dim == "384" else "head")
         assert set(entry["retrieval"]) >= {"precision@1", "recall@10", "mrr@10"}
         assert {"group", "category"} <= set(entry["clustering"])
         for scores in entry["clustering"].values():
@@ -182,6 +187,7 @@ def test_evaluate_flat_experiment_and_explicit_checkpoint(tmp_path: Path) -> Non
     cfg, best = _train(tmp_path, "baseline")
     metrics = json.loads(evaluate(cfg, tmp_path, best).read_text(encoding="utf-8"))
     assert set(metrics["widths"]) == {"512"}
+    assert metrics["widths"]["512"]["classifier"] == "head"
     assert "hierarchical_consistency" not in metrics["widths"]["512"]
     assert "group" in metrics["widths"]["512"]["clustering"]  # coarse structure, even if flat
 

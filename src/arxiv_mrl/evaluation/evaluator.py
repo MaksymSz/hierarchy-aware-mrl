@@ -1,34 +1,30 @@
-"""Checkpoint evaluation producing common, comparable result artifacts."""
+"""Checkpoint and baseline-embedder evaluation producing common, comparable result artifacts."""
 
 import json
 import logging
-import time
-from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
 import torch
-from torch import Tensor
-from torch.utils.data import DataLoader
 
-from arxiv_mrl.data.dataset import PaperBatch
-from arxiv_mrl.evaluation.clustering import clustering_metrics
-from arxiv_mrl.evaluation.metrics import (
-    classification_metrics,
-    hierarchical_consistency,
-    predicted_paths,
+from arxiv_mrl.embeddings.registry import build_embedder
+from arxiv_mrl.evaluation.corpus import LEVELS, collect_labels, load_split_texts
+from arxiv_mrl.evaluation.extraction import (
+    Extraction,
+    extract_neural,
+    extract_text,
+    save_embeddings,
 )
-from arxiv_mrl.evaluation.retrieval import retrieval_metrics
+from arxiv_mrl.evaluation.scoring import ScoringContext, score_widths
+from arxiv_mrl.evaluation.tracking import log_to_mlflow
 from arxiv_mrl.models.mrl import PaperClassifier
 from arxiv_mrl.training.datamodule import ArxivDataModule
-from arxiv_mrl.training.module import CHECKPOINT_KEY, build_classifier
+from arxiv_mrl.training.module import CHECKPOINT_KEY, PaperLightningModule
 from arxiv_mrl.utils.config import ProjectConfig
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 1
-TOP_K_CATEGORY = 3
-CLUSTER_LEVELS = ("group", "archive", "category")
+SCHEMA_VERSION = 2
 _DEVICES = {"cpu": "cpu", "cuda": "cuda", "mps": "mps"}
 
 
@@ -45,9 +41,13 @@ def find_latest_checkpoint(root: Path, config: ProjectConfig) -> Path:
     return Path(summaries[-1].parents[1] / summary["best_checkpoint"])
 
 
-def load_checkpoint(path: Path, config: ProjectConfig) -> tuple[PaperClassifier, dict[str, Any]]:
-    """Rebuild the classifier from a checkpoint written by `Trainer.fit` and its metadata.
+def load_checkpoint(
+    path: Path, config: ProjectConfig, data: ArxivDataModule
+) -> tuple[PaperClassifier, dict[str, Any]]:
+    """Rebuild the model through Lightning's ``load_from_checkpoint`` and return it with metadata.
 
+    ``data`` must be set up: the loss buffers (class weights, taxonomy matrix) are part of the
+    checkpoint's state dict, so the module is rebuilt with the same inputs training used.
     Checkpoints are pickles; only load files produced by your own training runs.
     """
     if not path.is_file():
@@ -56,178 +56,147 @@ def load_checkpoint(path: Path, config: ProjectConfig) -> tuple[PaperClassifier,
     meta = ckpt.get(CHECKPOINT_KEY)
     if meta is None:
         raise ValueError(f"{path} lacks {CHECKPOINT_KEY!r} metadata; not a Trainer.fit checkpoint")
-    saved = meta["config"]
-    current = config.to_dict()
+    saved, current = meta["config"], config.to_dict()
     for section in ("experiment", "model"):
         if saved[section] != current[section]:
             raise ValueError(
                 f"Checkpoint {section} config differs from the requested experiment "
                 f"{config.experiment.name!r}; pass the matching --experiment"
             )
-    label_maps = meta["label_maps"]
-    class_counts = {lvl: len(label_maps[lvl]) for lvl in config.experiment.head_levels}
-    model = build_classifier(config, len(meta["vocabulary"]), class_counts)
-    state = {
-        k.removeprefix("model."): v for k, v in ckpt["state_dict"].items() if k.startswith("model.")
-    }
-    model.load_state_dict(state)
-    return model.eval(), meta
-
-
-@torch.inference_mode()
-def _infer(
-    model: PaperClassifier, loader: DataLoader[PaperBatch], device: torch.device
-) -> dict[str, Any]:
-    """One pass: full embeddings, per-width predictions, top-k category hits and timing."""
-    out: dict[str, Any] = {
-        "embeddings": [],
-        "targets": defaultdict(list),
-        "masks": defaultdict(list),
-    }
-    preds: dict[int, dict[str, list[Tensor]]] = {d: defaultdict(list) for d in model.dimensions}
-    top_k_hits: dict[int, list[Tensor]] = {d: [] for d in model.dimensions}
-    elapsed, papers = 0.0, 0
-    for i, batch in enumerate(loader):
-        tokens = batch["token_ids"].to(device)
-        mask = batch["attention_mask"].to(device)
-        if i == 0:  # warm-up, excluded from timing
-            model(tokens, mask)
-        _sync(device)
-        t0 = time.perf_counter()
-        embedding = model.embed(tokens, mask)
-        logits = model.heads(model.prefixes(embedding))
-        _sync(device)
-        elapsed += time.perf_counter() - t0
-        papers += tokens.size(0)
-
-        out["embeddings"].append(embedding.cpu())
-        for level, target in batch["targets"].items():
-            out["targets"][level].append(target)
-            out["masks"][level].append(batch["target_mask"][level])
-        for dim, per_level in logits.items():
-            for level, level_logits in per_level.items():
-                preds[dim][level].append(level_logits.argmax(dim=-1).cpu())
-            if "category" in per_level:
-                k = min(TOP_K_CATEGORY, per_level["category"].size(1))
-                top = per_level["category"].topk(k, dim=-1).indices.cpu()
-                top_k_hits[dim].append(top == batch["targets"]["category"].unsqueeze(1))
-    return {
-        "embeddings": torch.cat(out["embeddings"]),
-        "targets": {k: torch.cat(v) for k, v in out["targets"].items()},
-        "masks": {k: torch.cat(v).bool() for k, v in out["masks"].items()},
-        "preds": {d: {k: torch.cat(v) for k, v in p.items()} for d, p in preds.items()},
-        "top_k_hits": {d: torch.cat(v).any(dim=1) for d, v in top_k_hits.items()},
-        "latency_us_per_paper": elapsed / papers * 1e6,
-    }
-
-
-def _sync(device: torch.device) -> None:
-    if device.type == "cuda":
-        torch.cuda.synchronize()
-    elif device.type == "mps":
-        torch.mps.synchronize()
-
-
-def evaluate(config: ProjectConfig, root: Path, checkpoint: Path | None = None) -> Path:
-    """Evaluate a real checkpoint and return results/metrics.json; never use random scores.
-
-    Scores the held-out test split at every active prefix width: category accuracy,
-    top-3 accuracy, macro/micro F1, group accuracy and hierarchical consistency
-    (hierarchy-aware experiments only), cosine retrieval of test papers against the
-    train corpus, k-means cluster quality of the test embeddings against the group,
-    archive and category labels (every experiment), embedding size and inference latency.
-    """
-    ckpt_path = checkpoint or find_latest_checkpoint(root, config)
-    model, meta = load_checkpoint(ckpt_path, config)
-    exp = config.experiment
-
-    data = ArxivDataModule(config, root)
-    data.setup("test")
-    if "test" not in data.datasets or len(data.datasets["test"]) == 0:
-        raise FileNotFoundError(f"No cached test tensors in {data.paths.tensors('test')}")
     if data.label_maps != meta["label_maps"] or data.vocabulary != meta["vocabulary"]:
         raise ValueError(
             "Processed vocabulary/label maps differ from those used for training; "
             "re-run preprocessing and training together"
         )
     assert data.taxonomy is not None
-    device = torch.device(_DEVICES[config.training.device])
-    model.to(device)
+    module = PaperLightningModule.load_from_checkpoint(
+        path,
+        map_location="cpu",
+        weights_only=False,
+        config=config,
+        vocabulary=meta["vocabulary"],
+        label_maps=meta["label_maps"],
+        taxonomy=data.taxonomy,
+        class_weights=data.class_weights,
+        provenance=meta.get("provenance"),
+    )
+    return module.model.eval(), meta
 
-    test = _infer(model, data.test_dataloader(), device)
-    corpus = _infer(model, data._loader("train", shuffle=False), device)
 
-    id_to_label = {lvl: {i: n for n, i in m.items()} for lvl, m in data.label_maps.items()}
-    valid = test["masks"]["category"]
-    if not bool(valid.any()):
+def _write_json(path: Path, results: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(results, indent=2), encoding="utf-8")
+    logger.info("Wrote %s", path)
+
+
+def evaluate(
+    config: ProjectConfig,
+    root: Path,
+    checkpoint: Path | None = None,
+    embedder: str | None = None,
+) -> Path:
+    """Evaluate a trained checkpoint or a baseline embedder; never use random scores.
+
+    Scores the held-out test split at every evaluation width ``d`` (the prefix ``[:d]``):
+    category accuracy, top-3 accuracy, macro/micro F1, group accuracy and hierarchical
+    consistency (when group/archive/category are all predicted), cosine retrieval of test
+    papers against the train corpus, and k-means cluster quality. Widths with a trained head
+    use it; every other width (all baseline widths, the untrained widths of an MRL model)
+    uses a linear probe fitted on the train embeddings. Embedders narrower than a width skip it.
+
+    Writes ``<results_dir>/<model>/metrics.json`` and logs to MLflow. For a checkpoint the
+    metrics are also written to the run's ``results/`` directory, and that path is returned.
+    """
+    if embedder is not None and checkpoint is not None:
+        raise ValueError("Pass either a checkpoint or an embedder, not both")
+    text_model = build_embedder(embedder, config) if embedder is not None else None
+    ckpt_path = None
+    if text_model is None:
+        ckpt_path = checkpoint or find_latest_checkpoint(root, config)
+    exp, ev = config.experiment, config.evaluation
+
+    data = ArxivDataModule(config, root)
+    data.setup("test")
+    if "test" not in data.datasets or len(data.datasets["test"]) == 0:
+        raise FileNotFoundError(f"No cached test tensors in {data.paths.tensors('test')}")
+    assert data.taxonomy is not None
+    train_labels = collect_labels(data.datasets["train"])
+    test_labels = collect_labels(data.datasets["test"])
+    if not bool(test_labels.masks["category"].any()):
         raise ValueError("Test split has no samples with a category label")
-    corpus_valid = corpus["masks"]["category"]
-    num_categories = len(data.label_maps["category"])
 
-    widths: dict[str, Any] = {}
-    for dim in model.dimensions:
-        pred = test["preds"][dim]
-        entry: dict[str, Any] = classification_metrics(
-            pred["category"][valid], test["targets"]["category"][valid], num_classes=num_categories
+    extraction: Extraction
+    neural_meta: dict[str, Any] = {}
+    if text_model is None:
+        assert ckpt_path is not None
+        device = torch.device(_DEVICES[config.training.device])
+        model, meta = load_checkpoint(ckpt_path, config, data)
+        model.to(device)
+        extraction = extract_neural(
+            model, data.test_dataloader(), data._loader("train", shuffle=False), device
         )
-        entry["top3_accuracy"] = float(test["top_k_hits"][dim][valid].float().mean())
-        if exp.hierarchy_aware:
-            group_valid = test["masks"]["group"]
-            if bool(group_valid.any()):
-                hits = pred["group"] == test["targets"]["group"]
-                entry["group_accuracy"] = float(hits[group_valid].float().mean())
-            paths = predicted_paths(
-                pred["group"].tolist(),
-                pred["archive"].tolist(),
-                pred["category"].tolist(),
-                id_to_label,
-                data.taxonomy,
-            )
-            entry["hierarchical_consistency"] = hierarchical_consistency(paths, data.taxonomy)
-        entry["retrieval"] = retrieval_metrics(
-            test["embeddings"][valid][:, :dim],
-            corpus["embeddings"][corpus_valid][:, :dim],
-            test["targets"]["category"][valid],
-            corpus["targets"]["category"][corpus_valid],
-            ks=config.training.retrieval_k,
+        levels = exp.head_levels
+        dims = ev.dimensions if exp.representation == "matryoshka" else exp.active_dimensions
+        model_name, family = exp.name, "neural"
+        run_dir = ckpt_path.resolve().parents[1]
+        neural_meta = {
+            "experiment": exp.name,
+            "representation": exp.representation,
+            "hierarchy_aware": exp.hierarchy_aware,
+            "checkpoint": str(ckpt_path.resolve().relative_to(run_dir)),
+        }
+        provenance = meta.get("provenance", {})
+    else:
+        extraction = extract_text(
+            text_model,
+            load_split_texts(data.paths, "train", expected=len(data.datasets["train"])),
+            load_split_texts(data.paths, "test", expected=len(data.datasets["test"])),
         )
-        entry["clustering"] = {}
-        for level in CLUSTER_LEVELS:
-            level_valid = test["masks"][level]
-            labels = test["targets"][level][level_valid]
-            if labels.unique().numel() < 2:
-                continue  # nothing to cluster against at this level
-            entry["clustering"][level] = clustering_metrics(
-                test["embeddings"][level_valid][:, :dim], labels, seed=config.training.seed
-            )
-        entry["embedding_bytes_per_paper"] = dim * 4  # float32
-        widths[str(dim)] = entry
+        levels, dims = LEVELS, ev.dimensions
+        model_name, family = text_model.name, text_model.family
+        provenance = {"split_sizes": {s: len(d) for s, d in data.datasets.items()}}
 
-    run_dir = ckpt_path.resolve().parents[1]
-    results = {
+    ctx = ScoringContext(
+        levels=levels,
+        dimensions=dims,
+        id_to_label={lvl: {i: n for n, i in m.items()} for lvl, m in data.label_maps.items()},
+        taxonomy=data.taxonomy,
+        num_categories=len(data.label_maps["category"]),
+        retrieval_k=config.training.retrieval_k,
+        seed=config.training.seed,
+        probe_c=ev.probe_c,
+        probe_max_iter=ev.probe_max_iter,
+    )
+    results: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
-        "experiment": exp.name,
-        "representation": exp.representation,
-        "hierarchy_aware": exp.hierarchy_aware,
-        "checkpoint": str(ckpt_path.resolve().relative_to(run_dir)),
+        "model": model_name,
+        "model_family": family,
+        **neural_meta,
         "split": "test",
-        "num_test_papers": int(test["embeddings"].size(0)),
-        "num_labeled_test_papers": int(valid.sum()),
-        "retrieval_corpus": {"split": "train", "num_papers": int(corpus_valid.sum())},
+        "num_test_papers": int(extraction.test.size(0)),
+        "num_labeled_test_papers": int(test_labels.masks["category"].sum()),
+        "retrieval_corpus": {
+            "split": "train",
+            "num_papers": int(train_labels.masks["category"].sum()),
+        },
         "clustering": {
             "split": "test",
             "algorithm": "kmeans",
             "k": "distinct labels present at each level",
             "seed": config.training.seed,
         },
-        "latency_us_per_paper": test["latency_us_per_paper"],
-        "latency_device": device.type,
-        "widths": widths,
-        "provenance": meta.get("provenance", {}),
+        "latency_us_per_paper": extraction.latency_us_per_paper,
+        "latency_device": extraction.device,
+        "widths": score_widths(extraction, train_labels, test_labels, ctx),
+        "provenance": provenance,
     }
-    out_dir = run_dir / "results"
-    out_dir.mkdir(parents=True, exist_ok=True)
-    out_path = out_dir / "metrics.json"
-    out_path.write_text(json.dumps(results, indent=2), encoding="utf-8")
-    logger.info("Wrote %s", out_path)
-    return out_path
+
+    standard = root / ev.results_dir / model_name / "metrics.json"
+    _write_json(standard, results)
+    primary = standard
+    if ckpt_path is not None:
+        primary = ckpt_path.resolve().parents[1] / "results" / "metrics.json"
+        _write_json(primary, results)
+    save_embeddings(extraction, root / ev.embeddings_dir / model_name)
+    log_to_mlflow(results, standard, root, config)
+    return primary

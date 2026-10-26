@@ -249,6 +249,6 @@ The pipeline includes a unified CLI (`arxiv-mrl`):
 
 ### Milestone 4: Downstream Benchmark & Evaluation Grid (Issues 3.1 – 3.4 + Phase 2 Matrix)
 - [ ] Issue 3.1 & 3.2: Classification, hierarchical consistency, and chunked retrieval metrics.
-- [ ] Baseline Encoders Module: `BoWEncoder`, `TFIDFEncoder`, `Word2VecEncoder`, `HuggingFaceEncoder` (`src/arxiv_mrl/embeddings/`).
+- [x] Baseline Encoders Module: `Embedder` interface with BoW+SVD, TF-IDF+SVD, Word2Vec and HuggingFace MiniLM (`src/arxiv_mrl/embeddings/`); `evaluate()` scores them and the neural checkpoints at d ∈ {32, 64, 128, 256, 384, 512} (`make evaluate EMBEDDER=...`).
 - [ ] Benchmark Runner: Grid execution script (`src/arxiv_mrl/evaluation/benchmark.py`) computing the $n \times d \times c$ matrix.
 - [ ] Issue 3.3 & 3.4: Comparison script emitting markdown tables and violin plots.

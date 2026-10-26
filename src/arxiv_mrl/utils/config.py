@@ -103,6 +103,18 @@ class PretrainConfig:
 
 
 @dataclass(frozen=True)
+class EvaluationConfig:
+    """Evaluation widths, linear-probe settings and result locations; maps to evaluation.yaml."""
+
+    dimensions: tuple[int, ...] = (32, 64, 128, 256, 384, 512)
+    probe_c: float = 1.0
+    probe_max_iter: int = 200
+    results_dir: str = "outputs/results"
+    embeddings_dir: str = "outputs/embeddings"
+    mlflow_experiment: str = "arxiv-mrl"
+
+
+@dataclass(frozen=True)
 class ExperimentConfig:
     name: str
     representation: str
@@ -120,6 +132,7 @@ class ProjectConfig:
     training: TrainingConfig
     experiment: ExperimentConfig
     pretrain: PretrainConfig = field(default_factory=PretrainConfig)
+    evaluation: EvaluationConfig = field(default_factory=EvaluationConfig)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -131,7 +144,14 @@ def _has_default(f: Field[Any]) -> bool:
 
 
 def _section[
-    ConfigSection: (DataConfig, ModelConfig, TrainingConfig, ExperimentConfig, PretrainConfig)
+    ConfigSection: (
+        DataConfig,
+        ModelConfig,
+        TrainingConfig,
+        ExperimentConfig,
+        PretrainConfig,
+        EvaluationConfig,
+    )
 ](path: Path, cls: type[ConfigSection]) -> ConfigSection:
     with path.open(encoding="utf-8") as stream:
         raw = yaml.safe_load(stream)
@@ -203,12 +223,16 @@ def load_config(root: Path, experiment: str = "baseline") -> ProjectConfig:
     """
     folder = root / "configs"
     pretrain_path = folder / "pretrain.yaml"
+    evaluation_path = folder / "evaluation.yaml"
     config = ProjectConfig(
         _section(folder / "data.yaml", DataConfig),
         _section(folder / "model.yaml", ModelConfig),
         _section(folder / "training.yaml", TrainingConfig),
         _section(folder / "experiments" / f"{safe_name(experiment)}.yaml", ExperimentConfig),
         _section(pretrain_path, PretrainConfig) if pretrain_path.exists() else PretrainConfig(),
+        _section(evaluation_path, EvaluationConfig)
+        if evaluation_path.exists()
+        else EvaluationConfig(),
     )
     d, m, t, e = config.data, config.model, config.training, config.experiment
     _require(e.name == experiment, "Experiment name must match its file")
@@ -341,7 +365,29 @@ def load_config(root: Path, experiment: str = "baseline") -> ProjectConfig:
         bool(t.retrieval_k) and all(_integer(x) for x in t.retrieval_k),
         "retrieval_k must contain positive integers",
     )
-    for path in (d.raw_dir, d.interim_dir, d.processed_dir, d.taxonomy_file, t.output_dir):
+    ev = config.evaluation
+    _require(
+        bool(ev.dimensions)
+        and all(_integer(x) and x <= m.embedding_dim for x in ev.dimensions)
+        and tuple(sorted(set(ev.dimensions))) == ev.dimensions,
+        "evaluation dimensions must be unique, ascending and at most the embedding width",
+    )
+    _require(
+        _number(ev.probe_c)
+        and ev.probe_c > 0
+        and _integer(ev.probe_max_iter)
+        and bool(ev.mlflow_experiment),
+        "Invalid probe settings or MLflow experiment name",
+    )
+    for path in (
+        d.raw_dir,
+        d.interim_dir,
+        d.processed_dir,
+        d.taxonomy_file,
+        t.output_dir,
+        ev.results_dir,
+        ev.embeddings_dir,
+    ):
         _require(
             isinstance(path, str)
             and bool(path)
