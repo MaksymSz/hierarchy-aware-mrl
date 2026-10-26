@@ -1,0 +1,16 @@
+# Self-supervised contrastive pre-training (stage 1) and the hand-off to supervised fine-tuning.
+epochs: 30
+batch_size: 256            # other papers in the batch are the negatives
+learning_rate: 0.001
+weight_decay: 0.0001
+temperature: 0.1           # InfoNCE temperature
+# Augmentations (token level). Each view: crop -> local shuffle -> mask -> drop.
+crop_min_ratio: 0.3        # each view keeps a contiguous span of crop_min..crop_max of the tokens
+crop_max_ratio: 0.8
+disjoint_prob: 0.5         # chance a pair is cropped from non-overlapping spans of the same paper
+token_dropout: 0.15        # fraction of a view's tokens deleted
+token_mask: 0.1            # fraction replaced by <unk>
+shuffle_window: 3          # tokens are permuted inside consecutive windows of this size (0 = off)
+# Fine-tuning (`train --init-from`): encoder starts from the pre-trained weights, heads are fresh.
+finetune_freeze_epochs: 2          # linear-probe the heads first, then unfreeze the encoder
+finetune_encoder_lr_scale: 0.1     # encoder learning rate = scale * training.learning_rate

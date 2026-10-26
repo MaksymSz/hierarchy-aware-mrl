@@ -17,10 +17,17 @@ def test_cli_validation_does_not_execute_stage(
     assert {path.name for path in tmp_path.iterdir()} == {"configs"}
 
 
-@pytest.mark.parametrize("stage", ["train", "evaluate"])
-def test_cli_unimplemented_stage_is_failure(stage: str) -> None:
-    with pytest.raises(NotImplementedError):
-        main([stage, "--root", str(ROOT)])
+def test_cli_evaluate_without_trained_run_fails(tmp_path: Path) -> None:
+    shutil.copytree(ROOT / "configs", tmp_path / "configs")
+    with pytest.raises(FileNotFoundError, match="No trained run"):
+        main(["evaluate", "--root", str(tmp_path)])
+
+
+def test_cli_train_without_processed_data_fails_before_creating_a_run(tmp_path: Path) -> None:
+    shutil.copytree(ROOT / "configs", tmp_path / "configs")
+    with pytest.raises(FileNotFoundError, match="make preprocess"):
+        main(["train", "--root", str(tmp_path)])
+    assert not (tmp_path / "outputs").exists()
 
 
 def test_cli_validate_data_raw(tmp_path: Path) -> None:

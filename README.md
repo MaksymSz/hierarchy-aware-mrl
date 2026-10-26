@@ -245,16 +245,38 @@ validated experiment parameter. Parsing performs no acquisition or model work.
 Triggering it today fails at the unimplemented collector; it does not claim success.
 The standalone service is for local development, not a deployed shared system.
 
+## Training stages: contrastive pre-training, then supervised fine-tuning
+
+```sh
+make pretrain EXPERIMENT=mrl                    # stage 1: self-supervised, no labels
+make train EXPERIMENT=mrl INIT_FROM=latest      # stage 2: fine-tune from that encoder
+make train EXPERIMENT=mrl                       # optional: from scratch, for comparison
+make evaluate EXPERIMENT=mrl                    # newest `train` run
+```
+
+Stage 1 trains the encoder on the training split only, ignoring labels. Two augmented
+views of each paper (random contiguous crop, token dropout, plus the encoder's own
+dropout) are positives; the other papers in the batch are negatives (symmetric InfoNCE).
+The loss is applied to every active Matryoshka prefix of the L2-normalized embedding.
+All four experiments pre-train the same way; the taxonomy is used only in stage 2.
+Stage 2 loads the encoder weights into a fresh model with new heads, trains the heads
+for `finetune_freeze_epochs`, then unfreezes the encoder at `finetune_encoder_lr_scale`
+times the base learning rate. Settings live in `configs/pretrain.yaml`; pre-training
+runs are written to `outputs/pretrain-<experiment>/`, and the fine-tuned run records
+`init_from` in its provenance and in `metrics.json`.
+
 ## Implemented versus scaffolded
 
 - **Implemented:** packaging and lockfile, YAML config validation, four experiment
   definitions, record/tensor types, text composition, taxonomy validation/traversal
   and JSON loading, seed helpers, run-directory/config/environment snapshots, stderr
   logging, CLI validation, script entry points, Make targets and a manual Airflow DAG.
-- **Scaffolded:** OAI collector, official taxonomy snapshot, deduplication/date splits,
-  vocabulary and dataset tensorization, BiGRU attention, heads, MRL forward pass,
-  configured losses, trainer/checkpoints, classification/retrieval metrics and
-  evaluation/result comparison. These raise `NotImplementedError` where executable.
+- **Also implemented:** the OAI collector, preprocessing and tensor cache, the BiGRU
+  attention encoder, per-width heads, MRL forward pass, hierarchy-aware loss,
+  Lightning trainer and checkpoints, contrastive pre-training, classification,
+  retrieval and clustering metrics, and checkpoint evaluation.
+- **Not yet implemented:** the Phase 2 baseline benchmark grid (`arxiv-mrl bench`)
+  and result comparison across experiments.
 - **Verification:** `make check` runs Ruff, mypy and pytest. Core tests require no
   network or dataset. The runtime DAG test skips without Airflow; run
   `make airflow-check` in the supported environment to cover it.

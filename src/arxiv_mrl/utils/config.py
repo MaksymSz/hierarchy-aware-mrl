@@ -80,6 +80,26 @@ class TrainingConfig:
     checkpoint_metric: str
     metrics: tuple[str, ...]
     retrieval_k: tuple[int, ...]
+    grad_clip_norm: float = 1.0
+
+
+@dataclass(frozen=True)
+class PretrainConfig:
+    """Contrastive pre-training and fine-tuning hand-off; maps to pretrain.yaml."""
+
+    epochs: int = 30
+    batch_size: int = 256
+    learning_rate: float = 0.001
+    weight_decay: float = 0.0001
+    temperature: float = 0.1
+    crop_min_ratio: float = 0.3
+    crop_max_ratio: float = 0.8
+    disjoint_prob: float = 0.5
+    token_dropout: float = 0.15
+    token_mask: float = 0.1
+    shuffle_window: int = 3
+    finetune_freeze_epochs: int = 2
+    finetune_encoder_lr_scale: float = 0.1
 
 
 @dataclass(frozen=True)
@@ -99,6 +119,7 @@ class ProjectConfig:
     model: ModelConfig
     training: TrainingConfig
     experiment: ExperimentConfig
+    pretrain: PretrainConfig = field(default_factory=PretrainConfig)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -109,9 +130,9 @@ def _has_default(f: Field[Any]) -> bool:
     return f.default is not MISSING or f.default_factory is not MISSING
 
 
-def _section[ConfigSection: (DataConfig, ModelConfig, TrainingConfig, ExperimentConfig)](
-    path: Path, cls: type[ConfigSection]
-) -> ConfigSection:
+def _section[
+    ConfigSection: (DataConfig, ModelConfig, TrainingConfig, ExperimentConfig, PretrainConfig)
+](path: Path, cls: type[ConfigSection]) -> ConfigSection:
     with path.open(encoding="utf-8") as stream:
         raw = yaml.safe_load(stream)
     if not isinstance(raw, dict):
@@ -181,11 +202,13 @@ def load_config(root: Path, experiment: str = "baseline") -> ProjectConfig:
     This validates architecture, not the existence of future datasets or checkpoints.
     """
     folder = root / "configs"
+    pretrain_path = folder / "pretrain.yaml"
     config = ProjectConfig(
         _section(folder / "data.yaml", DataConfig),
         _section(folder / "model.yaml", ModelConfig),
         _section(folder / "training.yaml", TrainingConfig),
         _section(folder / "experiments" / f"{safe_name(experiment)}.yaml", ExperimentConfig),
+        _section(pretrain_path, PretrainConfig) if pretrain_path.exists() else PretrainConfig(),
     )
     d, m, t, e = config.data, config.model, config.training, config.experiment
     _require(e.name == experiment, "Experiment name must match its file")
@@ -279,6 +302,35 @@ def load_config(root: Path, experiment: str = "baseline") -> ProjectConfig:
         _number(t.learning_rate) and t.learning_rate > 0 and _number(t.weight_decay),
         "Invalid optimizer settings",
     )
+    p = config.pretrain
+    _require(
+        _integer(p.epochs) and _integer(p.batch_size, 2) and _integer(p.finetune_freeze_epochs, 0),
+        "pretrain epochs, batch_size (>= 2) and finetune_freeze_epochs must be integers",
+    )
+    _require(
+        _number(p.learning_rate)
+        and p.learning_rate > 0
+        and _number(p.weight_decay)
+        and _number(p.temperature)
+        and p.temperature > 0
+        and _number(p.finetune_encoder_lr_scale)
+        and p.finetune_encoder_lr_scale > 0,
+        "Invalid pretrain optimizer, temperature or fine-tuning scale",
+    )
+    _require(
+        _number(p.crop_min_ratio)
+        and _number(p.crop_max_ratio)
+        and 0 < p.crop_min_ratio <= p.crop_max_ratio <= 1,
+        "need 0 < crop_min_ratio <= crop_max_ratio <= 1",
+    )
+    _require(
+        all(_number(x) and x < 1 for x in (p.token_dropout, p.token_mask))
+        and p.token_dropout + p.token_mask < 1,
+        "token_dropout and token_mask must be in [0, 1) and sum to less than 1",
+    )
+    _require(_number(p.disjoint_prob) and p.disjoint_prob <= 1, "disjoint_prob must be in [0, 1]")
+    _require(_integer(p.shuffle_window, 0), "shuffle_window must be a non-negative integer")
+    _require(_number(t.grad_clip_norm) and t.grad_clip_norm > 0, "grad_clip_norm must be positive")
     _require(t.loss == "cross_entropy", "Only the planned cross_entropy loss is supported")
     _require(
         t.metrics == ("accuracy", "macro_f1", "micro_f1", "hierarchical_consistency"),

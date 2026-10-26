@@ -1,11 +1,12 @@
 seed: 42
-deterministic: true
-device: cpu
+deterministic: false
+device: mps
 batch_size: 64
 epochs: 20
 learning_rate: 0.001
 weight_decay: 0.0001
-num_workers: 0
+grad_clip_norm: 1.0
+num_workers: 4
 loss: cross_entropy
 output_dir: outputs
 checkpoint_metric: macro_f1

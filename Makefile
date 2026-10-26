@@ -5,6 +5,9 @@ EXPERIMENT ?= baseline
 ARGS ?=
 DOMAIN ?=
 DOMAINS ?=
+MLFLOW_HOST ?= 127.0.0.1
+MLFLOW_PORT ?= 5000
+MLFLOW_STORE ?= outputs/mlruns
 AIRFLOW_PYTHON ?= 3.12
 AIRFLOW_VERSION := 3.1.8
 AIRFLOW_ENV := .airflow-venv
@@ -13,13 +16,15 @@ AIRFLOW__CORE__DAGS_FOLDER := $(CURDIR)/dags
 AIRFLOW__CORE__LOAD_EXAMPLES := False
 export AIRFLOW_HOME AIRFLOW__CORE__DAGS_FOLDER AIRFLOW__CORE__LOAD_EXAMPLES
 
-.PHONY: help setup lock test lint format typecheck check smoke validate collect merge preprocess train evaluate pipeline build workflow-install airflow airflow-init airflow-check airflow-trigger
+.PHONY: help setup lock test lint format typecheck check smoke validate collect collect-all merge preprocess pretrain train evaluate pipeline build workflow-install airflow airflow-init airflow-check airflow-trigger mlflow
 
 help:
 	@echo "setup | lock | check | format | smoke | build"
-	@echo "validate | collect | merge | preprocess | train | evaluate | pipeline"
+	@echo "validate | collect | merge | preprocess | pretrain | train | evaluate | pipeline"
 	@echo "workflow-install | airflow | airflow-check | airflow-trigger (Linux/WSL2)"
 	@echo "Options: EXPERIMENT=baseline/mrl/hierarchical/hierarchy_mrl ARGS=--validate-only"
+	@echo "mlflow  (UI at http://$(MLFLOW_HOST):$(MLFLOW_PORT); override with MLFLOW_PORT=...)"
+	@echo "         INIT_FROM=latest  (train: fine-tune from the newest pretrain run)"
 	@echo "         DOMAIN=cs   (single domain for collect)"
 	@echo "         DOMAINS='cs math physics'  (domains to merge)"
 
@@ -60,14 +65,31 @@ STEP ?= all
 collect:
 	$(UV) run --locked arxiv-mrl collect --experiment "$(EXPERIMENT)" $(if $(filter-out 0,$(TARGET_PAPERS)),--target-papers $(TARGET_PAPERS)) $(if $(filter-out all,$(STEP)),--step $(STEP)) $(if $(DOMAIN),--domain $(DOMAIN)) $(ARGS)
 
+# Harvest the same number of papers (TARGET_PAPERS) from each of HARVEST_DOMAINS, then merge.
+HARVEST_DOMAINS ?= cs math physics
+
+collect-all:
+	@test -n "$(TARGET_PAPERS)" -a "$(TARGET_PAPERS)" != "0" || { echo "Usage: make collect-all TARGET_PAPERS=<n per domain>"; exit 1; }
+	@for d in $(HARVEST_DOMAINS); do \
+		$(MAKE) collect DOMAIN=$$d EXPERIMENT="$(EXPERIMENT)" TARGET_PAPERS="$(TARGET_PAPERS)" ARGS="$(ARGS)" || exit 1; \
+	done
+	$(MAKE) merge DOMAINS="$(HARVEST_DOMAINS)" EXPERIMENT="$(EXPERIMENT)" ARGS="$(ARGS)"
+
 merge:
 	$(UV) run --locked arxiv-mrl merge --experiment "$(EXPERIMENT)" $(if $(DOMAINS),--domains $(DOMAINS)) $(ARGS)
 
 preprocess:
 	$(UV) run --locked arxiv-mrl preprocess --experiment "$(EXPERIMENT)" $(if $(filter-out all,$(STEP)),--step $(STEP)) $(ARGS)
 
+# Stage 1: self-supervised contrastive pre-training (no labels).
+pretrain:
+	$(UV) run --locked arxiv-mrl pretrain --experiment "$(EXPERIMENT)" $(ARGS)
+
+# Supervised training. INIT_FROM=latest (or a checkpoint path) fine-tunes a pre-trained encoder.
+INIT_FROM ?=
+
 train:
-	$(UV) run --locked arxiv-mrl train --experiment "$(EXPERIMENT)" $(ARGS)
+	$(UV) run --locked arxiv-mrl train --experiment "$(EXPERIMENT)" $(if $(INIT_FROM),--init-from "$(INIT_FROM)") $(ARGS)
 
 evaluate:
 	$(UV) run --locked arxiv-mrl evaluate --experiment "$(EXPERIMENT)" $(ARGS)
@@ -87,6 +109,10 @@ workflow-install:
 	$(UV) venv --python $(AIRFLOW_PYTHON) $(AIRFLOW_ENV)
 	$(UV) pip install --python $(AIRFLOW_ENV)/bin/python --group workflow --constraint "https://raw.githubusercontent.com/apache/airflow/constraints-$(AIRFLOW_VERSION)/constraints-$(AIRFLOW_PYTHON).txt"
 	$(UV) pip install --python $(AIRFLOW_ENV)/bin/python pytest
+
+# Serve the MLflow UI over the file store that `make train` logs to (needs the `tracking` group).
+mlflow:
+	$(UV) run --locked --group tracking mlflow server --backend-store-uri "$(CURDIR)/$(MLFLOW_STORE)" --host $(MLFLOW_HOST) --port $(MLFLOW_PORT)
 
 airflow:
 	PATH="$(CURDIR)/$(AIRFLOW_ENV)/bin:$$PATH" $(AIRFLOW_ENV)/bin/airflow standalone

@@ -18,6 +18,7 @@ from arxiv_mrl.data.fingerprint import fingerprint
 from arxiv_mrl.data.preprocessing import preprocess
 from arxiv_mrl.data.validation import run_validation_cli
 from arxiv_mrl.evaluation.evaluator import evaluate
+from arxiv_mrl.training.pretrain import Pretrainer, find_latest_pretrain_checkpoint
 from arxiv_mrl.training.trainer import Trainer
 from arxiv_mrl.utils.config import load_config
 from arxiv_mrl.utils.logging import configure_logging
@@ -43,6 +44,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             "collect",
             "merge",
             "preprocess",
+            "pretrain",
             "train",
             "evaluate",
             "validate-data",
@@ -62,6 +64,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--experiment", default="baseline", help="Name in configs/experiments/")
     parser.add_argument(
         "--validate-only", action="store_true", help="Validate config; no stage work"
+    )
+    parser.add_argument(
+        "--init-from",
+        metavar="CKPT|latest",
+        default=None,
+        help="'train' only: start the encoder from a contrastive pre-training checkpoint "
+        "('latest' = newest pretrain run of this experiment)",
     )
     parser.add_argument("--checkpoint", type=Path, help="Explicit checkpoint for future evaluation")
     parser.add_argument(
@@ -219,8 +228,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         print(f"EDA report generated at: {out_dir / 'index.md'}")
         return 0
+    elif cmd == "pretrain":
+        print(f"Best pre-training checkpoint: {Pretrainer(config).fit(root)}")
     elif cmd == "train":
-        Trainer(config).fit(root)
+        init_from: Path | None = None
+        if args.init_from == "latest":
+            init_from = find_latest_pretrain_checkpoint(root, config)
+        elif args.init_from:
+            init_from = Path(args.init_from)
+        best = Trainer(config).fit(root, init_from=init_from)
+        print(f"Best checkpoint: {best}")
     elif cmd == "evaluate":
-        evaluate(config, root, args.checkpoint)
+        print(f"Metrics written to: {evaluate(config, root, args.checkpoint)}")
     return 0
