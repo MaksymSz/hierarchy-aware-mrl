@@ -1675,6 +1675,7 @@ dependencies = [
     { name = "pytorch-lightning" },
     { name = "pyyaml" },
     { name = "torch" },
+    { name = "torchmetrics" },
     { name = "tqdm" },
 ]
 
@@ -1719,6 +1720,7 @@ requires-dist = [
     { name = "pytorch-lightning", specifier = ">=2.4,<3" },
     { name = "pyyaml", specifier = ">=6,<7" },
     { name = "torch", specifier = ">=2.5,<3" },
+    { name = "torchmetrics", specifier = ">=1.4,<2" },
     { name = "tqdm", specifier = ">=4,<5" },
 ]
 

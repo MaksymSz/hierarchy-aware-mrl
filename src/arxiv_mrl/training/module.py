@@ -12,7 +12,11 @@ from torch import Tensor
 from arxiv_mrl.data.dataset import PaperBatch
 from arxiv_mrl.data.taxonomy import Taxonomy
 from arxiv_mrl.evaluation.metrics import (
+    category_to_group_ids,
     classification_metrics,
+    collapsed_group_accuracy,
+    confusion_matrix,
+    confusion_matrix_figure,
     hierarchical_consistency,
     predicted_paths,
 )
@@ -73,6 +77,7 @@ class PaperLightningModule(pl.LightningModule):
         self.loss_fn = ClassificationLoss(
             exp, taxonomy, label_maps=self.label_maps, class_weights=class_weights
         )
+        self.category_to_group = category_to_group_ids(self.label_maps, taxonomy)
         self._val_outputs: dict[int, dict[str, list[Tensor]]] = {}
 
     def forward(self, token_ids: Tensor, attention_mask: Tensor) -> Any:
@@ -130,6 +135,11 @@ class PaperLightningModule(pl.LightningModule):
                 num_classes=len(self.label_maps["category"]),
             )
             metrics = {k: result[k] for k in ("accuracy", "macro_f1", "micro_f1")}
+            metrics["collapsed_group_accuracy"] = collapsed_group_accuracy(
+                self._cat(store, "pred_category")[valid],
+                self._cat(store, "target_category")[valid],
+                self.category_to_group,
+            )
             if exp.hierarchy_aware:
                 paths = predicted_paths(
                     self._cat(store, "pred_group").tolist(),
@@ -144,12 +154,41 @@ class PaperLightningModule(pl.LightningModule):
                     group_hits = self._cat(store, "pred_group") == self._cat(store, "target_group")
                     metrics["group_accuracy"] = float(group_hits[group_valid].float().mean())
             metrics_by_dim[dim] = metrics
-            for name, value in metrics.items():
-                self.log(f"val/d{dim}/{name}", value)
+            self.log_dict({f"val/d{dim}/{name}": value for name, value in metrics.items()})
         for name in next(iter(metrics_by_dim.values())):
             mean = sum(m[name] for m in metrics_by_dim.values()) / len(metrics_by_dim)
             self.log(f"val/{name}", mean, prog_bar=name == self.config.training.checkpoint_metric)
+        self._log_confusion_matrix()
         self._val_outputs = {}
+
+    def _log_confusion_matrix(self) -> None:
+        """Category confusion matrix at the widest prefix, for loggers that take figures."""
+        if self.trainer.sanity_checking or not self._val_outputs:
+            return
+        loggers: list[Any] = [
+            lg
+            for lg in self.loggers
+            if hasattr(getattr(lg, "experiment", None), "add_figure")
+            or lg.__class__.__name__ == "MLFlowLogger"
+        ]
+        if not loggers:
+            return
+        store = self._val_outputs[max(self._val_outputs)]
+        valid = self._cat(store, "mask_category").bool()
+        labels = [self.id_to_label["category"][i] for i in range(len(self.label_maps["category"]))]
+        matrix = confusion_matrix(
+            self._cat(store, "pred_category")[valid],
+            self._cat(store, "target_category")[valid],
+            num_classes=len(labels),
+        )
+        figure = confusion_matrix_figure(matrix, labels)
+        for lg in loggers:
+            if hasattr(lg.experiment, "add_figure"):
+                lg.experiment.add_figure("val/confusion_matrix", figure, self.current_epoch)
+            else:
+                lg.experiment.log_figure(
+                    lg.run_id, figure, f"confusion_matrix/epoch{self.current_epoch}.png"
+                )
 
     def configure_optimizers(self) -> torch.optim.Optimizer:
         t = self.config.training

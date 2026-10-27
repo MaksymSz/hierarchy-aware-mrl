@@ -279,7 +279,12 @@ def test_trainer_fit_end_to_end(tmp_path: Path) -> None:
     assert summary["monitor"] == "val/macro_f1"
     assert summary["epochs_run"] == 2
     assert summary["provenance"]["taxonomy_version"] == "t1"
-    assert (run / "logs" / "csv" / "metrics.csv").exists()
+    metrics_csv = run / "logs" / "csv" / "metrics.csv"
+    assert metrics_csv.exists()
+    header = metrics_csv.read_text(encoding="utf-8").splitlines()[0].split(",")
+    keys = ("macro_f1", "collapsed_group_accuracy", "group_accuracy", "hierarchical_consistency")
+    for key in keys:
+        assert f"val/d512/{key}" in header and f"val/{key}" in header
 
     ckpt = torch.load(best, map_location="cpu", weights_only=False)
     meta = ckpt["arxiv_mrl"]
