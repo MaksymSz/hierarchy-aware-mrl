@@ -16,7 +16,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from airflow.providers.standard.operators.bash import BashOperator
-from airflow.sdk import DAG, Asset
+from airflow.providers.standard.operators.python import ShortCircuitOperator
+from airflow.sdk import DAG, Asset, Param
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -24,6 +25,17 @@ processed_dataset = Asset("arxiv://processed_dataset")
 encoder_checkpoints = Asset("arxiv://encoder_checkpoints")
 
 EXPERIMENTS = ("baseline", "mrl", "hierarchical", "hierarchy_mrl")
+
+
+def _emit_enabled(params: dict[str, object], dag_run: object = None) -> bool:
+    """Gate for the asset-emitting task: false when an orchestrator drives the next stage.
+
+    The run conf wins over the param default, so this works whether or not Airflow merges
+    ``dag_run.conf`` into ``params``.
+    """
+    conf = getattr(dag_run, "conf", None) or {}
+    return bool(conf.get("emit_asset", params.get("emit_asset", True)))
+
 
 with DAG(
     dag_id="arxiv_encoder_training",
@@ -33,6 +45,16 @@ with DAG(
     catchup=False,
     max_active_runs=1,
     default_args={"retries": 1},
+    params={
+        "emit_asset": Param(
+            True,
+            type="boolean",
+            description=(
+                "Emit the downstream Asset on success (the default chains the next DAG). "
+                "arxiv_full_pipeline sets this to false because it triggers the next stage itself."
+            ),
+        ),
+    },
     tags=["arxiv", "training", "mrl", "encoders"],
 ) as dag:
     training_tasks: list[BashOperator] = []
@@ -46,6 +68,12 @@ with DAG(
         )
         training_tasks.append(t_train)
 
+    gate_emit = ShortCircuitOperator(
+        task_id="gate_emit_asset",
+        python_callable=_emit_enabled,
+        doc_md="Skips the asset emission when `params.emit_asset` is false (orchestrated run).",
+    )
+
     emit_checkpoints = BashOperator(
         task_id="emit_checkpoints_asset",
         bash_command="echo 'encoder_checkpoints ready'",
@@ -54,4 +82,4 @@ with DAG(
         doc_md="Emits the `encoder_checkpoints` Asset triggering downstream benchmark evaluation.",
     )
 
-    training_tasks >> emit_checkpoints
+    training_tasks >> gate_emit >> emit_checkpoints

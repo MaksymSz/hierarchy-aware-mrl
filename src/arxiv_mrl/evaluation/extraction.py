@@ -84,6 +84,14 @@ def _infer(
     )
 
 
+def extract_embeddings(
+    model: PaperClassifier, loader: DataLoader[PaperBatch], device: torch.device
+) -> tuple[Tensor, float]:
+    """Full-width embeddings [N, D] of one loader (any split) and latency in us per paper."""
+    embeddings, _, _, latency = _infer(model, loader, device)
+    return embeddings, latency
+
+
 def extract_neural(
     model: PaperClassifier,
     test_loader: DataLoader[PaperBatch],

@@ -94,7 +94,9 @@ def test_data_pipeline_dag_preprocessing_task_dependencies() -> None:
     assert dag.get_task("build_views").downstream_task_ids == {"cache_tensors"}
     assert dag.get_task("cache_tensors").downstream_task_ids == {"validate_processed"}
     assert dag.get_task("validate_processed").downstream_task_ids == {"generate_eda_report"}
-    assert dag.get_task("generate_eda_report").downstream_task_ids == {"emit_dataset_asset"}
+    assert dag.get_task("generate_eda_report").downstream_task_ids == {"gate_emit_asset"}
+    assert dag.get_task("gate_emit_asset").downstream_task_ids == {"emit_dataset_asset"}
+    assert "emit_asset" in dag.params
 
 
 @pytest.mark.airflow
@@ -117,8 +119,9 @@ def test_encoder_training_dag_structure() -> None:
     for exp in ("baseline", "mrl", "hierarchical", "hierarchy_mrl"):
         task_id = f"train_{exp}"
         assert task_id in task_ids
-        assert dag.get_task(task_id).downstream_task_ids == {"emit_checkpoints_asset"}
-    assert "emit_checkpoints_asset" in task_ids
+        assert dag.get_task(task_id).downstream_task_ids == {"gate_emit_asset"}
+    assert dag.get_task("gate_emit_asset").downstream_task_ids == {"emit_checkpoints_asset"}
+    assert "emit_asset" in dag.params
 
 
 @pytest.mark.airflow
@@ -150,3 +153,103 @@ def test_embedding_benchmark_dag_structure() -> None:
     assert expected.issubset(task_ids)
     assert dag.get_task("plan_grid").downstream_task_ids == {"embed_baselines", "embed_encoders"}
     assert dag.get_task("statistical_significance").downstream_task_ids == {"generate_report"}
+    assert dag.get_task("evaluate_grid").downstream_task_ids == {"compute_custom_metrics"}
+    assert dag.get_task("compute_custom_metrics").downstream_task_ids == {"aggregate_results"}
+
+
+def _load_dag(filename: str, name: str):  # type: ignore[no-untyped-def]
+    path = Path(__file__).resolve().parents[1] / "dags" / filename
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.dag
+
+
+@pytest.mark.airflow
+def test_full_pipeline_dag_chains_the_three_stages_in_order() -> None:
+    """The orchestrator triggers data -> training -> benchmark, each behind a stage gate."""
+    pytest.importorskip("airflow")
+    dag = _load_dag("arxiv_full_pipeline.py", "full_pipeline_dag")
+
+    assert dag.dag_id == "arxiv_full_pipeline"
+    assert dag.schedule is None and dag.catchup is False and dag.max_active_runs == 1
+    order = [
+        "gate_data",
+        "run_data_pipeline",
+        "gate_training",
+        "run_encoder_training",
+        "gate_benchmark",
+        "run_embedding_benchmark",
+    ]
+    for upstream, downstream in zip(order, order[1:], strict=False):
+        assert dag.get_task(upstream).downstream_task_ids == {downstream}
+    assert {"stages", "experiment", "benchmark_config", "tuning"} <= set(dag.params)
+
+    for task_id in ("run_data_pipeline", "run_encoder_training", "run_embedding_benchmark"):
+        task = dag.get_task(task_id)
+        assert task.wait_for_completion is True
+        assert task.trigger_rule == "none_failed"
+    # chained stages must not also fire through the asset schedule
+    assert dag.get_task("run_data_pipeline").conf["emit_asset"] is False
+    assert dag.get_task("run_encoder_training").conf["emit_asset"] is False
+
+
+_DAGS = Path(__file__).resolve().parents[1] / "dags"
+
+
+def test_full_pipeline_triggers_only_dags_that_exist() -> None:
+    """Static check (no Airflow needed): every triggered dag_id is defined in dags/."""
+    import re
+
+    defined = {
+        m
+        for path in _DAGS.glob("*.py")
+        for m in re.findall(r'dag_id="([^"]+)"', path.read_text(encoding="utf-8"))
+    }
+    source = (_DAGS / "arxiv_full_pipeline.py").read_text(encoding="utf-8")
+    triggered = set(re.findall(r'"(arxiv_[a-z_]+)",', source)) - {"arxiv_full_pipeline"}
+    assert triggered == {
+        "arxiv_data_pipeline",
+        "arxiv_encoder_training",
+        "arxiv_embedding_benchmark",
+    }
+    assert triggered <= defined
+
+
+def test_stage_gates_follow_the_stages_param() -> None:
+    """The gate predicates are plain functions, so they are checked without Airflow."""
+    import ast
+
+    source = (_DAGS / "arxiv_full_pipeline.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    func = next(
+        n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_stage_enabled"
+    )
+    namespace: dict[str, object] = {"STAGES": ("data", "training", "benchmark")}
+    exec(compile(ast.Module([func], []), "gate", "exec"), namespace)  # noqa: S102
+    enabled = namespace["_stage_enabled"]
+    assert callable(enabled)
+    assert enabled("data", {"stages": ["data", "benchmark"]}) is True
+    assert enabled("training", {"stages": ["data", "benchmark"]}) is False
+    assert enabled("training", {}) is True  # no selection means every stage
+    assert enabled("data", {"stages": "data"}) is False  # malformed value never runs a stage
+
+
+def test_emit_gates_prefer_run_conf_over_param_defaults() -> None:
+    import ast
+    from types import SimpleNamespace
+
+    for filename in ("arxiv_data_pipeline.py", "arxiv_encoder_training.py"):
+        tree = ast.parse((_DAGS / filename).read_text(encoding="utf-8"))
+        func = next(
+            n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_emit_enabled"
+        )
+        namespace: dict[str, object] = {}
+        exec(compile(ast.Module([func], []), filename, "exec"), namespace)  # noqa: S102
+        gate = namespace["_emit_enabled"]
+        assert callable(gate)
+        assert gate({"emit_asset": True}) is True
+        assert gate({"emit_asset": True}, SimpleNamespace(conf={"emit_asset": False})) is False
+        assert gate({"emit_asset": False}, SimpleNamespace(conf={})) is False
+        assert gate({}, None) is True

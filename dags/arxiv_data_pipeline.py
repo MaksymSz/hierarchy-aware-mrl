@@ -13,6 +13,7 @@ from pathlib import Path
 
 import yaml
 from airflow.providers.standard.operators.bash import BashOperator
+from airflow.providers.standard.operators.python import ShortCircuitOperator
 from airflow.sdk import DAG, Asset, Param, task
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -29,6 +30,17 @@ if not DEFAULT_DOMAINS:
     DEFAULT_DOMAINS = ["cs", "math", "physics", "stat", "eess", "q-bio", "q-fin", "econ"]
 
 processed_dataset = Asset("arxiv://processed_dataset")
+
+
+def _emit_enabled(params: dict[str, object], dag_run: object = None) -> bool:
+    """Gate for the asset-emitting task: false when an orchestrator drives the next stage.
+
+    The run conf wins over the param default, so this works whether or not Airflow merges
+    ``dag_run.conf`` into ``params``.
+    """
+    conf = getattr(dag_run, "conf", None) or {}
+    return bool(conf.get("emit_asset", params.get("emit_asset", True)))
+
 
 _DOMAIN_EXAMPLES = ", ".join(DEFAULT_DOMAINS[:4]) + ", …"
 
@@ -62,6 +74,14 @@ with DAG(
                 f"List of arXiv domain keys to harvest in parallel. "
                 f"Available: {_DOMAIN_EXAMPLES}. "
                 "Pass null or [] to use the default domain list from configs/data.yaml."
+            ),
+        ),
+        "emit_asset": Param(
+            True,
+            type="boolean",
+            description=(
+                "Emit the downstream Asset on success (the default chains the next DAG). "
+                "arxiv_full_pipeline sets this to false because it triggers the next stage itself."
             ),
         ),
     },
@@ -257,6 +277,12 @@ with DAG(
     )
 
     # Downstream: emit processed_dataset Asset for downstream DAGs
+    gate_emit = ShortCircuitOperator(
+        task_id="gate_emit_asset",
+        python_callable=_emit_enabled,
+        doc_md="Skips the asset emission when `params.emit_asset` is false (orchestrated run).",
+    )
+
     emit = BashOperator(
         task_id="emit_dataset_asset",
         bash_command="echo 'processed_dataset ready'",
@@ -267,4 +293,13 @@ with DAG(
         ),
     )
 
-    ingest >> merge >> validate_raw >> preprocess_group >> validate_processed >> eda_report >> emit
+    (
+        ingest
+        >> merge
+        >> validate_raw
+        >> preprocess_group
+        >> validate_processed
+        >> eda_report
+        >> gate_emit
+        >> emit
+    )

@@ -50,8 +50,18 @@ def main(argv: Sequence[str] | None = None) -> int:
             "evaluate",
             "validate-data",
             "eda",
+            "bench",
         ),
         help="Pipeline command or stage to execute",
+    )
+    parser.add_argument(
+        "action",
+        nargs="?",
+        default=None,
+        help=(
+            "'bench' only: plan | embed | run-cells | metrics | aggregate | significance | "
+            "report | all"
+        ),
     )
     parser.add_argument(
         "--stage",
@@ -90,6 +100,47 @@ def main(argv: Sequence[str] | None = None) -> int:
         choices=EMBEDDERS,
         default=None,
         help="'evaluate' only: score a baseline embedder instead of a trained checkpoint",
+    )
+    parser.add_argument(
+        "--config",
+        type=Path,
+        default=None,
+        help="'bench' only: benchmark grid config (default configs/benchmark.yaml)",
+    )
+    parser.add_argument(
+        "--family",
+        choices=("all", "baselines", "encoders"),
+        default="all",
+        help="'bench embed' only: baseline embedders, trained-encoder checkpoints, or both",
+    )
+    parser.add_argument(
+        "--shard",
+        default=None,
+        metavar="I/N",
+        help="'bench run-cells' only: run shard I of N (whole embedder groups, for parallel jobs)",
+    )
+    parser.add_argument(
+        "--cell-id",
+        action="append",
+        default=None,
+        help="'bench run-cells' only: run just this cell id (repeatable)",
+    )
+    parser.add_argument(
+        "--tuning",
+        choices=("none", "grid", "random"),
+        default=None,
+        help="'bench run-cells' only: override tuning.method from the benchmark config",
+    )
+    parser.add_argument(
+        "--fail-fast", action="store_true", help="'bench run-cells' only: stop at the first error"
+    )
+    parser.add_argument(
+        "--force", action="store_true", help="'bench embed' only: recompute cached embeddings"
+    )
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="'bench embed' only: fail when a checkpoint embedder has no trained run",
     )
     parser.add_argument(
         "--no-plots",
@@ -261,6 +312,24 @@ def main(argv: Sequence[str] | None = None) -> int:
             init_from = Path(args.init_from)
         best = Trainer(config).fit(root, init_from=init_from)
         print(f"Best checkpoint: {best}")
+    elif cmd == "bench":
+        from arxiv_mrl.benchmark.cli import ACTIONS, bench_main
+
+        if args.action not in ACTIONS:
+            parser.error(f"bench needs an action: {', '.join(ACTIONS)}")
+        return bench_main(
+            args.action,
+            root=root,
+            project=config,
+            config_path=args.config,
+            family=args.family,
+            shard=args.shard,
+            cell_ids=args.cell_id,
+            fail_fast=args.fail_fast,
+            tuning=args.tuning,
+            force=args.force,
+            strict=args.strict,
+        )
     elif cmd == "evaluate":
         metrics = evaluate(
             config,

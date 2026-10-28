@@ -6,10 +6,11 @@ Scheduling: data-aware schedule on Asset("arxiv://encoder_checkpoints")
 Stages:
   1. plan_grid: resolves the embedder x dimension x classifier matrix
   2. generate_embeddings: generates vector representations
-  3. evaluate_grid: fits classifiers across representations & nested dimensions
-  4. aggregate_results: builds comparison matrix and long-format results.parquet
-  5. statistical_significance: performs Friedman & Nemenyi critical-difference tests
-  6. generate_report: renders markdown summary and visualization plots
+  3. evaluate_grid: tunes and fits every classifier on every embedder x width (resumable)
+  4. compute_custom_metrics: taxonomy-weighted / cross-list accuracy, retention, HACE, alignment
+  5. aggregate_results: builds comparison matrix and long-format results.parquet
+  6. statistical_significance: performs Friedman & Nemenyi critical-difference tests
+  7. generate_report: renders markdown summary and visualization plots
 """
 
 from __future__ import annotations
@@ -38,11 +39,11 @@ with DAG(
             type="string",
             description="Path to benchmark grid configuration file",
         ),
-        "protocol": Param(
-            "fixed_and_tuned",
+        "tuning": Param(
+            "config",
             type="string",
-            enum=["frozen", "fixed_and_tuned", "full"],
-            description="Classifier evaluation protocol",
+            enum=["config", "none", "grid", "random"],
+            description="Hyper-parameter search; 'config' keeps tuning.method from the grid YAML",
         ),
     },
     tags=["arxiv", "benchmark", "mrl", "embeddings"],
@@ -82,10 +83,20 @@ with DAG(
         task_id="evaluate_grid",
         bash_command=(
             'uv run --locked arxiv-mrl bench run-cells --config "{{ params.config }}" '
-            '--protocol "{{ params.protocol }}"'
+            "{% if params.tuning != 'config' %}--tuning {{ params.tuning }}{% endif %}"
         ),
         cwd=str(ROOT),
         doc_md="Fits downstream classifiers and evaluates on validation/test splits.",
+    )
+
+    t_metrics = BashOperator(
+        task_id="compute_custom_metrics",
+        bash_command='uv run --locked arxiv-mrl bench metrics --config "{{ params.config }}"',
+        cwd=str(ROOT),
+        doc_md=(
+            "Computes the research-question metrics (TWA, CLA, retention/AURC, HACE, TAS, CDI) "
+            "from the saved predictions and cached embeddings."
+        ),
     )
 
     t_aggregate = BashOperator(
@@ -109,4 +120,4 @@ with DAG(
         doc_md="Generates comparison markdown tables and visualization charts.",
     )
 
-    t_plan >> embed_group >> t_eval >> t_aggregate >> t_significance >> t_report
+    t_plan >> embed_group >> t_eval >> t_metrics >> t_aggregate >> t_significance >> t_report

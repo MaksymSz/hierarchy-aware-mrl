@@ -18,13 +18,15 @@ AIRFLOW__CORE__DAGS_FOLDER := $(CURDIR)/dags
 AIRFLOW__CORE__LOAD_EXAMPLES := False
 export AIRFLOW_HOME AIRFLOW__CORE__DAGS_FOLDER AIRFLOW__CORE__LOAD_EXAMPLES
 
-.PHONY: help setup lock test lint format typecheck check smoke validate collect collect-all merge preprocess pretrain train evaluate pipeline build workflow-install airflow airflow-init airflow-check airflow-trigger mlflow
+.PHONY: bench-plan bench-embed bench-run bench-metrics bench-aggregate bench-significance bench-report bench help setup lock test lint format typecheck check smoke validate collect collect-all merge preprocess pretrain train evaluate pipeline build workflow-install airflow airflow-init airflow-check airflow-trigger airflow-trigger-full mlflow
 
 help:
 	@echo "setup | lock | check | format | smoke | build"
 	@echo "validate | collect | merge | preprocess | pretrain | train | evaluate | pipeline"
-	@echo "workflow-install | airflow | airflow-check | airflow-trigger (Linux/WSL2)"
+	@echo "workflow-install | airflow | airflow-check | airflow-trigger | airflow-trigger-full (Linux/WSL2)"
 	@echo "Options: EXPERIMENT=baseline/mrl/hierarchical/hierarchy_mrl ARGS=--validate-only"
+	@echo "bench-plan | bench-embed | bench-run | bench-metrics | bench-aggregate | bench-significance | bench-report | bench"
+	@echo "         BENCH_CONFIG=configs/benchmark.yaml FAMILY=baselines|encoders SHARD=0/4 TUNING=none|grid|random"
 	@echo "mlflow  (UI at http://$(MLFLOW_HOST):$(MLFLOW_PORT); override with MLFLOW_PORT=...)"
 	@echo "         INIT_FROM=latest  (train: fine-tune from the newest pretrain run)"
 	@echo "         DOMAIN=cs   (single domain for collect)"
@@ -98,6 +100,38 @@ train:
 evaluate:
 	$(UV) run --locked arxiv-mrl evaluate --experiment "$(EXPERIMENT)" $(if $(EMBEDDER),--embedder $(EMBEDDER)) $(if $(PRETRAINED),--pretrained "$(PRETRAINED)") $(ARGS)
 
+# Embedder x width x classifier benchmark grid (see docs/05-benchmark.md).
+BENCH_CONFIG ?=
+FAMILY ?= all
+SHARD ?=
+TUNING ?=
+BENCH_ARGS = $(if $(BENCH_CONFIG),--config $(BENCH_CONFIG)) $(ARGS)
+
+bench-plan:
+	$(UV) run --locked arxiv-mrl bench plan $(BENCH_ARGS)
+
+bench-embed:
+	$(UV) run --locked arxiv-mrl bench embed --family $(FAMILY) $(BENCH_ARGS)
+
+bench-run:
+	$(UV) run --locked arxiv-mrl bench run-cells $(if $(SHARD),--shard $(SHARD)) $(if $(TUNING),--tuning $(TUNING)) $(BENCH_ARGS)
+
+bench-metrics:
+	$(UV) run --locked arxiv-mrl bench metrics $(BENCH_ARGS)
+
+bench-aggregate:
+	$(UV) run --locked arxiv-mrl bench aggregate $(BENCH_ARGS)
+
+bench-significance:
+	$(UV) run --locked arxiv-mrl bench significance $(BENCH_ARGS)
+
+bench-report:
+	$(UV) run --locked arxiv-mrl bench report $(BENCH_ARGS)
+
+# embed -> run-cells -> metrics -> aggregate -> significance -> report
+bench:
+	$(UV) run --locked arxiv-mrl bench all $(if $(SHARD),--shard $(SHARD)) $(if $(TUNING),--tuning $(TUNING)) $(BENCH_ARGS)
+
 # Recursive invocations preserve order even under make -j.
 pipeline:
 	$(MAKE) collect EXPERIMENT="$(EXPERIMENT)" TARGET_PAPERS="$(TARGET_PAPERS)" ARGS="$(ARGS)"
@@ -131,3 +165,7 @@ airflow-check:
 
 airflow-trigger:
 	$(AIRFLOW_ENV)/bin/airflow dags trigger arxiv_data_pipeline --conf '{"experiment":"$(EXPERIMENT)", "target_papers_per_domain": $(if $(TARGET_PAPERS),$(TARGET_PAPERS),0), "domains": $(if $(DOMAINS),[$(shell echo '$(DOMAINS)' | sed 's/ /","/g' | sed 's/^/"/' | sed 's/$$/"/')],null)}'
+
+# Whole experiment through Airflow: data -> training -> benchmark. STAGES="data benchmark" runs a subset.
+airflow-trigger-full:
+	$(AIRFLOW_ENV)/bin/airflow dags trigger arxiv_full_pipeline $(if $(STAGES),--conf '{"stages": [$(shell echo '$(STAGES)' | sed 's/ /","/g' | sed 's/^/"/' | sed 's/$$/"/')]}')

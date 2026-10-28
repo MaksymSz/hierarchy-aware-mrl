@@ -27,3 +27,4 @@ outputs/**
 *.pth
 *.ckpt
 *.log
+.private/
