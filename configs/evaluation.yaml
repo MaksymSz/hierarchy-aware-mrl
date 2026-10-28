@@ -4,3 +4,4 @@ probe_max_iter: 200
 results_dir: outputs/results
 embeddings_dir: outputs/embeddings
 mlflow_experiment: arxiv-mrl
+plots: true

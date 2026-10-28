@@ -104,8 +104,25 @@ class Trainer:
             provenance=provenance,
             **finetune,
         )
+        encoder = module.model.encoder
         if encoder_state is not None:
-            module.model.encoder.load_state_dict(encoder_state)
+            encoder.load_state_dict(encoder_state)
+            assert init_from is not None
+            logger.info(
+                "Pre-trained backbone: %s (%d params) initialized from %s; heads are fresh, "
+                "encoder frozen for %d epoch(s) then trained at %.3gx the base learning rate",
+                type(encoder).__name__,
+                sum(p.numel() for p in encoder.parameters()),
+                init_from,
+                finetune["freeze_encoder_epochs"],
+                finetune["encoder_lr_scale"],
+            )
+        else:
+            logger.info(
+                "Pre-trained backbone: none; %s trained from scratch (pass --init-from to "
+                "start from a contrastive pre-training checkpoint)",
+                type(encoder).__name__,
+            )
 
         monitor = f"val/{train.checkpoint_metric}"
         checkpoint = ModelCheckpoint(

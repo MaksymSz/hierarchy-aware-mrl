@@ -178,7 +178,9 @@ def test_collate_views_pads_with_masks() -> None:
     assert batch["token_ids1"][1].tolist() == [5, 0, 0]
 
 
-def test_pretrain_then_finetune_end_to_end(tmp_path: Path) -> None:
+def test_pretrain_then_finetune_end_to_end(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     _write_cache(tmp_path)
     cfg = _cfg(tmp_path, freeze=2)  # encoder frozen for the whole fine-tuning run
     best_pre = Pretrainer(cfg).fit(tmp_path)
@@ -193,7 +195,11 @@ def test_pretrain_then_finetune_end_to_end(tmp_path: Path) -> None:
     assert ckpt["arxiv_mrl"]["stage"] == "pretrain"
     assert not any(k.startswith("heads.") or k.startswith("model.") for k in ckpt["state_dict"])
 
-    best_ft = Trainer(cfg).fit(tmp_path, init_from=best_pre)
+    with caplog.at_level("INFO", logger="arxiv_mrl.training.trainer"):
+        best_ft = Trainer(cfg).fit(tmp_path, init_from=best_pre)
+    assert any("Pre-trained backbone:" in m and str(best_pre) in m for m in caplog.messages), (
+        caplog.messages
+    )
     ft = torch.load(best_ft, map_location="cpu", weights_only=False)
     assert ft["arxiv_mrl"]["provenance"]["init_from"] == str(best_pre)
     pretrained = {k.removeprefix("encoder."): v for k, v in ckpt["state_dict"].items()}
@@ -202,6 +208,18 @@ def test_pretrain_then_finetune_end_to_end(tmp_path: Path) -> None:
 
     metrics = json.loads(evaluate(cfg, tmp_path, best_ft).read_text(encoding="utf-8"))
     assert metrics["provenance"]["init_from"] == str(best_pre)
+
+    # the pre-trained backbone alone is evaluated with probes, named after its pretrain run
+    out = evaluate(cfg, tmp_path, pretrained="latest", plots=False)
+    assert out == run / "results" / "metrics.json"
+    pre_metrics = json.loads(out.read_text(encoding="utf-8"))
+    assert pre_metrics["model"] == "pretrain-mrl" and pre_metrics["stage"] == "pretrain"
+    assert pre_metrics["checkpoint"] == str(best_pre.relative_to(run))
+    assert pre_metrics["widths"]
+    assert {w["classifier"] for w in pre_metrics["widths"].values()} == {"probe"}
+    assert (tmp_path / "outputs" / "results" / "pretrain-mrl" / "metrics.json").is_file()
+    with pytest.raises(ValueError, match="either"):
+        evaluate(cfg, tmp_path, best_ft, pretrained=best_pre)
 
 
 def test_finetuning_updates_encoder_when_not_frozen(tmp_path: Path) -> None:

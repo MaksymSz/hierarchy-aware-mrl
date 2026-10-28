@@ -5,6 +5,7 @@ EXPERIMENT ?= baseline
 ARGS ?=
 DOMAIN ?=
 EMBEDDER ?=
+PRETRAINED ?=
 DOMAINS ?=
 MLFLOW_HOST ?= 127.0.0.1
 MLFLOW_PORT ?= 5000
@@ -28,6 +29,7 @@ help:
 	@echo "         INIT_FROM=latest  (train: fine-tune from the newest pretrain run)"
 	@echo "         DOMAIN=cs   (single domain for collect)"
 	@echo "         DOMAINS='cs math physics'  (domains to merge)"
+	@echo "         PRETRAINED=latest  (evaluate: a contrastively pre-trained backbone via linear probes)"
 	@echo "         EMBEDDER=tfidf_svd  (evaluate: bow_svd tfidf_svd w2v minilm instead of a checkpoint)"
 
 setup:
@@ -94,7 +96,7 @@ train:
 	$(UV) run --locked arxiv-mrl train --experiment "$(EXPERIMENT)" $(if $(INIT_FROM),--init-from "$(INIT_FROM)") $(ARGS)
 
 evaluate:
-	$(UV) run --locked arxiv-mrl evaluate --experiment "$(EXPERIMENT)" $(if $(EMBEDDER),--embedder $(EMBEDDER)) $(ARGS)
+	$(UV) run --locked arxiv-mrl evaluate --experiment "$(EXPERIMENT)" $(if $(EMBEDDER),--embedder $(EMBEDDER)) $(if $(PRETRAINED),--pretrained "$(PRETRAINED)") $(ARGS)
 
 # Recursive invocations preserve order even under make -j.
 pipeline:

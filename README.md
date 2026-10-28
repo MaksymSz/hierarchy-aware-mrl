@@ -98,6 +98,7 @@ is ignored by Git. Existing staged IDE files are not removed from the index.
 | `evaluation.metrics` | Accuracy, macro/micro F1 and consistency of independently predicted hierarchy paths. |
 | `evaluation.retrieval` | Held-out cosine retrieval: precision@k, recall@k and MRR at each prefix width. |
 | `evaluation.evaluator` | Checkpoint-to-results orchestration with a shared comparison schema. |
+| `evaluation.plots` | PNG plots written by `evaluate` next to `metrics.json` (`plots/`): metrics vs width, group/category confusion, per-class F1, UMAP. Disable with `--no-plots` or `evaluation.plots: false`. |
 | `utils` | Strict YAML loading, seeds, logging, safe run names and resolved-config snapshots. |
 | `cli`, `scripts`, `Makefile`, `dags` | Shared stage entry points and manually triggered task ordering. |
 

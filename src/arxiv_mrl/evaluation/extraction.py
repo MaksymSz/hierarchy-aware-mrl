@@ -13,6 +13,7 @@ from torch.utils.data import DataLoader
 
 from arxiv_mrl.data.dataset import PaperBatch
 from arxiv_mrl.embeddings.base import Embedder
+from arxiv_mrl.models.encoder import BiGRUAttentionEncoder
 from arxiv_mrl.models.mrl import PaperClassifier
 
 TOP_K_CATEGORY = 3
@@ -92,6 +93,39 @@ def extract_neural(
     test, preds, top_k, latency = _infer(model, test_loader, device)
     train, *_ = _infer(model, train_loader, device)
     return Extraction(train, test, preds, top_k, latency, device.type)
+
+
+@torch.inference_mode()
+def extract_encoder(
+    encoder: BiGRUAttentionEncoder,
+    test_loader: DataLoader[PaperBatch],
+    train_loader: DataLoader[PaperBatch],
+    device: torch.device,
+) -> Extraction:
+    """Embeddings from a bare (e.g. contrastively pre-trained) encoder; there are no heads, so
+    every width is later scored with a linear probe."""
+    encoder.eval()
+
+    def run(loader: DataLoader[PaperBatch]) -> tuple[Tensor, float]:
+        embeddings: list[Tensor] = []
+        elapsed, papers = 0.0, 0
+        for i, batch in enumerate(loader):
+            tokens = batch["token_ids"].to(device)
+            mask = batch["attention_mask"].to(device)
+            if i == 0:  # warm-up, excluded from timing
+                encoder(tokens, mask)
+            _sync(device)
+            t0 = time.perf_counter()
+            embedding = encoder(tokens, mask)
+            _sync(device)
+            elapsed += time.perf_counter() - t0
+            papers += tokens.size(0)
+            embeddings.append(embedding.cpu())
+        return torch.cat(embeddings), elapsed / papers * 1e6
+
+    test, latency = run(test_loader)
+    train, _ = run(train_loader)
+    return Extraction(train, test, {}, {}, latency, device.type)
 
 
 def extract_text(

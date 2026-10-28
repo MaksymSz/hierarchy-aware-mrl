@@ -61,9 +61,17 @@ def _predictions(
 
 
 def score_widths(
-    extraction: Extraction, train: SplitLabels, test: SplitLabels, ctx: ScoringContext
+    extraction: Extraction,
+    train: SplitLabels,
+    test: SplitLabels,
+    ctx: ScoringContext,
+    predictions_out: dict[int, dict[str, Tensor]] | None = None,
 ) -> dict[str, dict[str, Any]]:
-    """Classification, hierarchy, retrieval and clustering metrics at every available width."""
+    """Classification, hierarchy, retrieval and clustering metrics at every available width.
+
+    When ``predictions_out`` is given, each scored width's per-level test predictions are stored
+    in it (width -> level -> predicted ids) so callers can reuse them without refitting probes.
+    """
     valid = test.masks["category"]
     corpus_valid = train.masks["category"]
     widths: dict[str, dict[str, Any]] = {}
@@ -71,6 +79,8 @@ def score_widths(
         if dim > extraction.dim:
             continue
         pred, top, source = _predictions(extraction, train, ctx, dim)
+        if predictions_out is not None:
+            predictions_out[dim] = pred
         entry: dict[str, Any] = classification_metrics(
             pred["category"][valid], test.targets["category"][valid], num_classes=ctx.num_categories
         )

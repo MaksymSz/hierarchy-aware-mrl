@@ -7,6 +7,7 @@ import pytest
 
 from arxiv_mrl.data.preprocessing import (
     deduplicate_records,
+    drop_unknown_categories,
     fit_label_maps,
     fit_vocabulary,
     preprocess,
@@ -282,3 +283,16 @@ def test_end_to_end_modular_preprocess(tmp_path: Path) -> None:
     df = pd.read_pickle(tmp_path / "data" / "processed" / "manifest.pkl")
     for col in ("split", "num_tokens", "title_length", "category_depth"):
         assert col in df.columns
+
+
+def test_drop_unknown_categories_excludes_non_taxonomy_primaries(
+    sample_taxonomy: Taxonomy,
+) -> None:
+    records = [
+        {"arxiv_id": "1", "primary_category": "cs.LG"},
+        {"arxiv_id": "2", "primary_category": "astro-ph"},  # archive, not a category
+        {"arxiv_id": "3", "primary_category": "chem-ph"},  # absent from taxonomy
+        {"arxiv_id": "4", "primary_category": "astro-ph.CO"},
+    ]
+    kept = drop_unknown_categories(records, sample_taxonomy)
+    assert [r["arxiv_id"] for r in kept] == ["1", "4"]

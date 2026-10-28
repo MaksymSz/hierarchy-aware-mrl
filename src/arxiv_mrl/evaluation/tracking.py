@@ -3,6 +3,7 @@
 import importlib.util
 import logging
 import math
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -35,9 +36,13 @@ def flatten_metrics(widths: dict[str, Any]) -> dict[str, float]:
 
 
 def log_to_mlflow(
-    results: dict[str, Any], artifact: Path, root: Path, config: ProjectConfig
+    results: dict[str, Any],
+    artifact: Path,
+    root: Path,
+    config: ProjectConfig,
+    plots: Sequence[Path] = (),
 ) -> bool:
-    """Log test metrics (one ``mlflow.log_metrics`` call) and the metrics.json artifact."""
+    """Log test metrics (one ``mlflow.log_metrics`` call), metrics.json and any plot files."""
     if importlib.util.find_spec("mlflow") is None:
         logger.info("MLflow not installed; skipping tracking (`uv sync --group tracking`)")
         return False
@@ -60,6 +65,8 @@ def log_to_mlflow(
             metrics["test/latency_us_per_paper"] = float(results["latency_us_per_paper"])
             mlflow.log_metrics(metrics)
             mlflow.log_artifact(str(artifact))
+            for plot in plots:
+                mlflow.log_artifact(str(plot), artifact_path="plots")
     finally:
         mlflow.set_tracking_uri(previous)
     return True

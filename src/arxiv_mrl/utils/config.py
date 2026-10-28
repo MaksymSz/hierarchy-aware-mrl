@@ -112,6 +112,7 @@ class EvaluationConfig:
     results_dir: str = "outputs/results"
     embeddings_dir: str = "outputs/embeddings"
     mlflow_experiment: str = "arxiv-mrl"
+    plots: bool = True
 
 
 @dataclass(frozen=True)

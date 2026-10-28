@@ -2,6 +2,7 @@
 
 import json
 import logging
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -11,15 +12,23 @@ from arxiv_mrl.embeddings.registry import build_embedder
 from arxiv_mrl.evaluation.corpus import LEVELS, collect_labels, load_split_texts
 from arxiv_mrl.evaluation.extraction import (
     Extraction,
+    extract_encoder,
     extract_neural,
     extract_text,
     save_embeddings,
 )
+from arxiv_mrl.evaluation.plots import write_plots
 from arxiv_mrl.evaluation.scoring import ScoringContext, score_widths
 from arxiv_mrl.evaluation.tracking import log_to_mlflow
+from arxiv_mrl.models.encoder import BiGRUAttentionEncoder
 from arxiv_mrl.models.mrl import PaperClassifier
 from arxiv_mrl.training.datamodule import ArxivDataModule
 from arxiv_mrl.training.module import CHECKPOINT_KEY, PaperLightningModule
+from arxiv_mrl.training.pretrain import (
+    find_latest_pretrain_checkpoint,
+    load_pretrained_encoder_state,
+    pretrain_run_name,
+)
 from arxiv_mrl.utils.config import ProjectConfig
 
 logger = logging.getLogger(__name__)
@@ -94,8 +103,14 @@ def evaluate(
     root: Path,
     checkpoint: Path | None = None,
     embedder: str | None = None,
+    plots: bool | None = None,
+    pretrained: Path | str | None = None,
 ) -> Path:
-    """Evaluate a trained checkpoint or a baseline embedder; never use random scores.
+    """Evaluate a trained checkpoint, a pre-trained backbone or a baseline embedder.
+
+    Never uses random scores. ``pretrained`` is a contrastive pre-training checkpoint (or
+    ``"latest"``): its bare encoder has no heads, so every width is scored with a linear probe
+    and the results are named ``pretrain-<experiment>``.
 
     Scores the held-out test split at every evaluation width ``d`` (the prefix ``[:d]``):
     category accuracy, top-3 accuracy, macro/micro F1, group accuracy and hierarchical
@@ -106,12 +121,22 @@ def evaluate(
 
     Writes ``<results_dir>/<model>/metrics.json`` and logs to MLflow. For a checkpoint the
     metrics are also written to the run's ``results/`` directory, and that path is returned.
+    Unless disabled (``plots=False`` or ``evaluation.plots: false``; ``plots`` overrides the
+    config) it also writes PNG plots to a ``plots/`` directory next to each metrics file.
     """
-    if embedder is not None and checkpoint is not None:
-        raise ValueError("Pass either a checkpoint or an embedder, not both")
+    if sum(x is not None for x in (checkpoint, embedder, pretrained)) > 1:
+        raise ValueError(
+            "Pass either a checkpoint, an embedder or a pretrained encoder, not several"
+        )
     text_model = build_embedder(embedder, config) if embedder is not None else None
     ckpt_path = None
-    if text_model is None:
+    if pretrained is not None:
+        ckpt_path = (
+            find_latest_pretrain_checkpoint(root, config)
+            if str(pretrained) == "latest"
+            else Path(pretrained)
+        )
+    elif text_model is None:
         ckpt_path = checkpoint or find_latest_checkpoint(root, config)
     exp, ev = config.experiment, config.evaluation
 
@@ -126,8 +151,27 @@ def evaluate(
         raise ValueError("Test split has no samples with a category label")
 
     extraction: Extraction
+    levels: tuple[str, ...]
     neural_meta: dict[str, Any] = {}
-    if text_model is None:
+    if pretrained is not None:
+        assert ckpt_path is not None
+        device = torch.device(_DEVICES[config.training.device])
+        encoder = BiGRUAttentionEncoder(config.model, len(data.vocabulary))
+        encoder.load_state_dict(load_pretrained_encoder_state(ckpt_path, config, data.vocabulary))
+        encoder.to(device)
+        logger.info("Evaluating pre-trained backbone %s with linear probes", ckpt_path)
+        extraction = extract_encoder(
+            encoder, data.test_dataloader(), data._loader("train", shuffle=False), device
+        )
+        levels, dims = LEVELS, ev.dimensions
+        model_name, family = pretrain_run_name(exp.name), "neural"
+        neural_meta = {
+            "experiment": exp.name,
+            "stage": "pretrain",
+            "checkpoint": str(ckpt_path.resolve().relative_to(ckpt_path.resolve().parents[1])),
+        }
+        provenance = {"split_sizes": {s: len(d) for s, d in data.datasets.items()}}
+    elif text_model is None:
         assert ckpt_path is not None
         device = torch.device(_DEVICES[config.training.device])
         model, meta = load_checkpoint(ckpt_path, config, data)
@@ -167,6 +211,8 @@ def evaluate(
         probe_c=ev.probe_c,
         probe_max_iter=ev.probe_max_iter,
     )
+    predictions: dict[int, dict[str, torch.Tensor]] = {}
+    widths = score_widths(extraction, train_labels, test_labels, ctx, predictions)
     results: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
         "model": model_name,
@@ -187,7 +233,7 @@ def evaluate(
         },
         "latency_us_per_paper": extraction.latency_us_per_paper,
         "latency_device": extraction.device,
-        "widths": score_widths(extraction, train_labels, test_labels, ctx),
+        "widths": widths,
         "provenance": provenance,
     }
 
@@ -198,5 +244,18 @@ def evaluate(
         primary = ckpt_path.resolve().parents[1] / "results" / "metrics.json"
         _write_json(primary, results)
     save_embeddings(extraction, root / ev.embeddings_dir / model_name)
-    log_to_mlflow(results, standard, root, config)
+    plot_files: list[Path] = []
+    if ev.plots if plots is None else plots:
+        plot_files = write_plots(
+            results,
+            extraction,
+            predictions,
+            train_labels,
+            test_labels,
+            ctx,
+            standard.parent / "plots",
+        )
+        if ckpt_path is not None and plot_files:
+            shutil.copytree(standard.parent / "plots", primary.parent / "plots", dirs_exist_ok=True)
+    log_to_mlflow(results, standard, root, config, plot_files)
     return primary

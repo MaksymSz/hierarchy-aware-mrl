@@ -1,17 +1,20 @@
 """Preprocessing: two-pass deduplication, chronological splitting, vocabulary, and label maps."""
 
-from collections import Counter
-from datetime import date
 import hashlib
 import json
 import logging
-from pathlib import Path
 import random
+from collections import Counter
+from datetime import date
+from pathlib import Path
 from typing import Any
 
 import pandas as pd
+import yaml
 from tqdm import tqdm
 
+from arxiv_mrl.data.class_weights import compute_class_weights, save_class_weights
+from arxiv_mrl.data.cleaning import Cleaner, CleaningConfig
 from arxiv_mrl.data.collector import canonicalize_arxiv_id, clean_text
 from arxiv_mrl.data.dataset import PaperRecord, compose_text
 from arxiv_mrl.data.fingerprint import (
@@ -22,10 +25,6 @@ from arxiv_mrl.data.fingerprint import (
 )
 from arxiv_mrl.data.taxonomy import Taxonomy
 from arxiv_mrl.utils.config import DataConfig
-import yaml
-from arxiv_mrl.data.categories import CategoryNormalizer
-from arxiv_mrl.data.class_weights import compute_class_weights, save_class_weights
-from arxiv_mrl.data.cleaning import Cleaner, CleaningConfig
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +36,6 @@ def _load_preprocessing_config(root: Path) -> dict[str, Any]:
     with path.open("r", encoding="utf-8") as f:
         data = yaml.safe_load(f)
         return data if isinstance(data, dict) else {}
-
 
 
 def deduplicate_records(
@@ -71,7 +69,7 @@ def deduplicate_records(
     for r in tqdm(pass1_records, desc="Deduplication Pass 2 (Text Hash)"):
         norm_title = clean_text(str(r.get("title", "")))
         norm_abstract = clean_text(str(r.get("abstract", "")))
-        text_signature = f"{norm_title} {norm_abstract}".encode("utf-8")
+        text_signature = f"{norm_title} {norm_abstract}".encode()
         h = hashlib.sha256(text_signature).hexdigest()
 
         cid = canonicalize_arxiv_id(str(r["arxiv_id"]))
@@ -94,6 +92,29 @@ def deduplicate_records(
         len(deduped),
     )
     return deduped
+
+
+def drop_unknown_categories(
+    records: list[dict[str, Any]], taxonomy: Taxonomy
+) -> list[dict[str, Any]]:
+    """Exclude records whose primary category is not a category node in the taxonomy."""
+    kept: list[dict[str, Any]] = []
+    dropped: Counter[str] = Counter()
+    for r in records:
+        primary = str(r.get("primary_category", "")).strip()
+        try:
+            taxonomy.path(primary)
+        except (KeyError, ValueError):
+            dropped[primary] += 1
+            continue
+        kept.append(r)
+    if dropped:
+        logger.warning(
+            "Excluded %d record(s) whose primary category is not in the taxonomy: %s",
+            sum(dropped.values()),
+            dict(dropped.most_common()),
+        )
+    return kept
 
 
 def _extract_domain_partition(record: dict[str, Any], taxonomy: Taxonomy) -> str:
@@ -487,7 +508,7 @@ def preprocess(
                 f"Taxonomy artifact missing at {taxonomy_path}. Run scripts/create_taxonomy.py first."
             )
         tax = Taxonomy.from_json(taxonomy_path)
-        df = split_records(deduped, config.split_ratios, tax)
+        df = split_records(drop_unknown_categories(deduped, tax), config.split_ratios, tax)
         df.to_pickle(processed_pkl)
         df[["arxiv_id", "split_chrono", "split_random"]].to_parquet(
             processed_dir / "splits.parquet", index=False
@@ -583,7 +604,7 @@ def preprocess(
                 f"Taxonomy artifact missing at {taxonomy_path}. Run scripts/create_taxonomy.py first."
             )
         tax = Taxonomy.from_json(taxonomy_path)
-        df = split_records(deduped, config.split_ratios, tax)
+        df = split_records(drop_unknown_categories(deduped, tax), config.split_ratios, tax)
         df.to_pickle(processed_pkl)
         df[["arxiv_id", "split_chrono", "split_random"]].to_parquet(
             processed_dir / "splits.parquet", index=False
@@ -616,4 +637,3 @@ def preprocess(
 
     else:
         raise ValueError(f"Unknown preprocessing step: {step!r}")
-

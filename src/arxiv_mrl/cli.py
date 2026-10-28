@@ -79,10 +79,22 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="Explicit checkpoint for 'evaluate' (default: newest run of the experiment)",
     )
     parser.add_argument(
+        "--pretrained",
+        metavar="CKPT|latest",
+        default=None,
+        help="'evaluate' only: score a contrastively pre-trained backbone with linear probes "
+        "('latest' = newest pretrain run of this experiment)",
+    )
+    parser.add_argument(
         "--embedder",
         choices=EMBEDDERS,
         default=None,
         help="'evaluate' only: score a baseline embedder instead of a trained checkpoint",
+    )
+    parser.add_argument(
+        "--no-plots",
+        action="store_true",
+        help="'evaluate' only: skip writing the evaluation plots",
     )
     parser.add_argument(
         "--target-papers",
@@ -250,5 +262,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         best = Trainer(config).fit(root, init_from=init_from)
         print(f"Best checkpoint: {best}")
     elif cmd == "evaluate":
-        print(f"Metrics written to: {evaluate(config, root, args.checkpoint, args.embedder)}")
+        metrics = evaluate(
+            config,
+            root,
+            args.checkpoint,
+            args.embedder,
+            plots=False if args.no_plots else None,
+            pretrained=args.pretrained,
+        )
+        print(f"Metrics written to: {metrics}")
     return 0
