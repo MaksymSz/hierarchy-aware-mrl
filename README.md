@@ -1,293 +1,244 @@
 # Hierarchical arXiv classification with Matryoshka representations
 
-A master's Advanced Data Mining research project for primary-category classification
-of scientific papers:
+A master's Advanced Data Mining project: classify scientific papers into their arXiv
+primary category from title and abstract, using a text encoder trained from scratch.
 
-**Title + abstract → scratch BiGRU with attention → embedding → linear heads → category path**
+```text
+title + abstract → tokenizer → BiGRU + attention encoder → 512-d embedding
+                 → Matryoshka prefixes (32 … 512) → linear heads → group / archive / category
+```
 
-The planned corpus contains **150,000–250,000 arXiv papers** (default: 200,000).
-No pretrained models, embeddings or weights are used. Matryoshka prefix widths are
-**32, 64, 128, 256 and 512**.
+The research question is whether **hierarchy-aware Matryoshka representation learning (MRL)**
+gives compact embeddings that keep classification accuracy and reflect the arXiv taxonomy,
+compared with standard MRL, fixed-width encoders and text baselines.
 
-**Status: infrastructure and interfaces only.** Configuration validation and utility
-tests run today. Collection, preprocessing orchestration, neural models, losses,
-training and evaluation explicitly raise `NotImplementedError`. No dataset,
-trained weights or experimental results are included.
+No pretrained language model is used for the core encoders. Pretrained MiniLM appears only as a
+zero-shot baseline in the benchmark.
+
+**Status.** The data pipeline, the encoder training code (including contrastive pre-training),
+the evaluation metrics and the embedding benchmark are implemented and tested on synthetic data
+and on a small local sample. The full corpus (150k–250k papers) has not been harvested yet, and
+no results from it exist. See [Status](#status) below.
+
+For a full written reference (every module, metric and data step), see the project dictionary
+in `.private/project-dictionary.md` (not committed).
 
 ## Setup
 
-Install Python 3.12+, [uv](https://docs.astral.sh/uv/getting-started/installation/)
-and GNU Make. From the repository root:
+Requirements: Python 3.12+, [uv](https://docs.astral.sh/uv/getting-started/installation/) and GNU Make.
+Airflow runs on Linux or WSL2 only.
 
 ```sh
-make setup
-make check
-make smoke
-make build
+make setup      # uv sync --locked with the dev, bench, tracking and quality groups
+make check      # ruff lint, mypy, pytest
 ```
 
-`pyproject.toml` declares runtime dependencies (PyTorch, NumPy and PyYAML), development
-tools (pytest, Ruff, mypy), and the isolated workflow dependency group.
-`uv.lock` records resolved versions; `make setup` uses it without updating it.
-`make lock` intentionally updates dependency resolution. `make format` fixes imports
-and formatting. Editable installation makes `src/arxiv_mrl` importable without
-changing `PYTHONPATH`. `make build` creates a wheel and source distribution in `dist/`.
+Other useful targets: `make format` (ruff autofix), `make lock` (re-resolve `uv.lock`, deliberate
+only), `make build` (wheel and sdist in `dist/`), `make smoke` (validates all four experiment configs).
 
-The package supports Python 3.12+; use a Python version supported by the installed
-PyTorch release. The repository does not require CUDA. Default development runs use CPU.
-Windows supports the core project with Make on PATH; **Airflow runs in Linux/WSL2**.
+Dependency groups (`pyproject.toml`):
+
+| Group | Contents |
+| --- | --- |
+| core | torch, pytorch-lightning, torchmetrics, numpy, pandas, PyYAML, tqdm, nltk |
+| `dev` | pytest, ruff, mypy and type stubs |
+| `bench` | scikit-learn, scipy, gensim, sentence-transformers, pyarrow, optuna, matplotlib, seaborn, umap-learn, scikit-posthocs, xgboost |
+| `tracking` | mlflow |
+| `quality` | pandera |
+| `workflow` | Airflow 3.1.8 (installed separately, see below) |
+
+The `tracking` and `workflow` groups conflict and must not be installed into the same environment.
+
+## Quick start
+
+The stages run in this order. Each one reads the output of the previous one.
+
+```sh
+make collect-all TARGET_PAPERS=5000     # harvest per domain (cs, math, physics by default), then merge
+make preprocess                          # clean, dedup, split, vocabulary, labels, views, tensors
+uv run arxiv-mrl validate-data --stage processed   # quality gate (leakage, split ratios, taxonomy, funnel)
+uv run arxiv-mrl eda                                  # exploratory report and figures
+make pretrain EXPERIMENT=mrl             # optional: self-supervised contrastive pre-training
+make train EXPERIMENT=mrl                # supervised training (INIT_FROM=<ckpt> to fine-tune)
+make evaluate EXPERIMENT=mrl             # metrics, plots and embeddings for the newest run
+make bench                               # embedder × width × classifier benchmark (see below)
+```
+
+`make pipeline` runs collect, preprocess, train and evaluate for one experiment.
+
+Stage commands call one shared CLI, `arxiv-mrl`, which the Makefile, the scripts and the
+Airflow DAGs all use:
+
+```sh
+uv run arxiv-mrl <stage> --experiment <name> [--root PATH] [--validate-only] ...
+```
+
+Stages: `validate`, `collect`, `merge`, `preprocess`, `validate-data`, `eda`, `pretrain`, `train`,
+`evaluate`, `bench`. Run `uv run arxiv-mrl --help` for the full flags.
+
+## Experiments
+
+Each experiment is one YAML file in `configs/experiments/`. Shared settings are in `configs/*.yaml`.
+Unknown keys and invalid values are rejected when the config loads.
+
+| Experiment | Representation | Heads | Hierarchy term |
+| --- | --- | --- | --- |
+| `baseline` | fixed 512-d | category | no |
+| `mrl` | Matryoshka 32/64/128/256/512 | category at each width | no |
+| `hierarchical` | fixed 512-d | group, archive, category | yes |
+| `hierarchy_mrl` | Matryoshka 32/64/128/256/512 | group, archive, category at each width | yes (proposed method) |
+
+Loss: per width and per level, cross-entropy weighted by `loss_weights`; for hierarchy-aware
+experiments, a KL term that aligns the category distribution, projected onto groups, with the group
+head (weight 0.1). Widths are combined with `dimension_weights`. Labels that a paper does not have
+(for example an archive) are masked out, not turned into fake classes.
+
+Initial loss and dimension weights are research settings. They have not been tuned.
+
+## Data
+
+- **Source:** arXiv metadata over OAI-PMH (`https://oaipmh.arxiv.org/oai`). Bulk harvesting only.
+  The collector is resumable, rate-limited and keeps a page cache. See
+  [arXiv bulk data](https://info.arxiv.org/help/bulk_data.html).
+- **Domains:** `cs`, `math`, `physics`, `stat`, `eess`, `q-bio`, `q-fin`, `econ` (`configs/data.yaml`).
+- **Date window:** papers submitted 2019-01-01 to 2024-12-31. Per-category cap 3000.
+- **Cleaning:** NFKC normalization, HTML unescaping, LaTeX placeholders, placeholders for URLs,
+  emails, IDs and numbers, and filters for empty, withdrawn, too short or too long, and non-English
+  abstracts. Every filter is counted in `cleaning_report.json`.
+- **Categories:** aliases resolved, legacy codes mapped, bare archives handled, categories with
+  fewer than 50 training papers merged into their parent. Categories unseen in training are reported,
+  not silently dropped.
+- **Taxonomy:** `data/interim/taxonomy.json` (source: arXiv category taxonomy, versioned, 161 nodes:
+  8 groups, 4 archives, categories). Parent links are explicit.
+- **Splits:** deduplicated by canonical ID and by text hash. Split per domain, chronologically,
+  80/10/10, keeping papers with the same date on the same side of a cut. A stratified random split is
+  stored alongside for comparison.
+- **Vocabulary and label maps** are fitted on the training split only.
+- **Text views:** `raw`, `neural`, `sparse`, `sparse_stem`, `sparse_ngrams` (`configs/preprocessing.yaml`).
+  Stateful steps (domain stopwords, phrases) are fitted on the training split only.
+
+Processed artifacts live in `data/processed/` (manifest, label maps, vocabulary, views, a tensor cache
+under `tensors/<split>/`). Each derived stage writes a `meta.json` with a content fingerprint, so
+caches are reused only when their inputs and config are unchanged.
+
+## Benchmark
+
+`make bench` (or the individual `bench-*` targets) runs every embedder in `configs/benchmark.yaml` at
+every width, with every classifier, and writes comparison tables, significance tests and figures.
+
+```sh
+make bench-plan                        # cell count and skipped widths; writes plan.json
+make bench-embed FAMILY=baselines      # BoW/TF-IDF + SVD, Word2Vec, MiniLM
+make bench-embed FAMILY=encoders       # trained checkpoints (skipped if none exist yet)
+make bench-run SHARD=0/4               # resumable; run shards in parallel
+make bench-metrics                     # custom research metrics (see below)
+make bench-aggregate bench-significance bench-report
+```
+
+- **Embedders:** BoW-SVD, TF-IDF-SVD, Word2Vec (skip-gram and CBOW), MiniLM (zero-shot), and the
+  four trained encoders (`ckpt:<experiment>`).
+- **Widths:** 32, 64, 128, 256, 384, 512 (widths above an embedder's native size are skipped).
+- **Reductions:** `prefix` and `pca` (PCA fitted on train). Nested embedders use `prefix` only.
+- **Classifiers:** logistic regression, kNN (cosine), nearest centroid, hierarchical top-down logistic
+  regression, random forest, XGBoost, MLP.
+- **Tuning:** validation split only, a fixed trial budget per cell, and the test split is never used
+  for selection.
+- **Outputs** (`outputs/benchmark/<run_name>/`): per-cell JSONL results, saved predictions,
+  `comparison.md`, `significance.md` (Friedman and Nemenyi), figures, and `custom_metrics.md`.
+
+Custom metrics, defined in `docs/04-metrics.md`:
+
+- **TWA**: accuracy with partial credit for near misses in the taxonomy.
+- **CLA**: accuracy that counts cross-listed categories as correct. Its gap to plain accuracy shows
+  how many "errors" are defensible labels.
+- **Retention, AURC, d95**: how much quality survives compression to smaller widths.
+- **HACE**: the headline score, combining TWA, its compression robustness and its full-width value.
+- **TAS**: whether the embedding geometry mirrors the taxonomy.
+- **CDI and linear-probe gap**: how much the classifier choice matters.
+
+Details, caveats and config keys are in `docs/05-benchmark.md`.
+
+## Airflow
+
+Four DAGs, connected by Airflow assets. Set up on Linux or WSL2:
+
+```sh
+make workflow-install        # separate .airflow-venv with Airflow 3.1.8
+make airflow-check           # DAG import and structure tests
+make airflow                 # local standalone server
+make airflow-trigger EXPERIMENT=hierarchy_mrl
+make airflow-trigger-full                 # all three stages in order
+make airflow-trigger-full STAGES="data benchmark"   # a subset
+```
+
+| DAG | Role |
+| --- | --- |
+| `arxiv_data_pipeline` | Harvest per domain, merge, validate, preprocess, EDA. Emits `arxiv://processed_dataset`. |
+| `arxiv_encoder_training` | Trains the four experiments. Runs on the processed-dataset asset. Emits `arxiv://encoder_checkpoints`. |
+| `arxiv_embedding_benchmark` | Benchmark grid, custom metrics, aggregation, significance, report. Runs on the checkpoints asset. |
+| `arxiv_full_pipeline` | Manual. Runs the three DAGs above in order and waits for each. |
+
+Each DAG also runs on its own. `arxiv_full_pipeline` passes `emit_asset=false` to the first two so a
+stage does not start the next one twice.
+
+## Artifacts and reproducibility
+
+- Seeds are set for Python, NumPy, PyTorch and data-loader workers. Training and benchmark settings
+  are in YAML and are copied into each run directory.
+- Run directories for training are `outputs/<experiment>/<timestamp>-<suffix>/` and are never
+  overwritten.
+- Derived data is keyed by content fingerprint (`data/fingerprint.py`).
+- Results are not comparable across different manifests, taxonomy versions or seeds. Record those
+  alongside any result.
+
+## Status
+
+| Area | State |
+| --- | --- |
+| Packaging, config validation, Make and CLI | Implemented and tested |
+| OAI collector, cleaning, categories, taxonomy, splits, vocabulary, tensor cache | Implemented and tested. Run on a small local sample (about 2,800 papers); full harvest pending |
+| Validation gates and EDA report | Implemented and tested |
+| BiGRU-attention encoder, Matryoshka heads, hierarchy-aware loss, Lightning training | Implemented and tested on synthetic data. Not yet trained on the real corpus |
+| Contrastive pre-training and fine-tuning hand-off | Implemented and tested. Not yet run on real data |
+| Classification, retrieval and clustering metrics; plots | Implemented and tested |
+| Embedding benchmark and custom metrics | Implemented and run end to end on the local sample. Torch-dependent paths are verified only on synthetic data |
+| Airflow DAGs (four) | Implemented. DAG tests need the Airflow environment |
+| Trained encoder checkpoints from the full corpus | Not yet available |
+| Temporal drift and per-year accuracy; paired bootstrap and McNemar tests | Not implemented |
+
+Known issues and their resolutions are in `.private/problems/data_pipeline_issues.md`.
+
+Verification: `make check` runs ruff, mypy and pytest. The Airflow tests run with `make airflow-check`
+in the workflow environment.
 
 ## Repository layout
 
 ```text
-.
-├── configs/
-│   ├── data.yaml
-│   ├── model.yaml
-│   ├── training.yaml
-│   └── experiments/
-│       ├── baseline.yaml
-│       ├── mrl.yaml
-│       ├── hierarchical.yaml
-│       └── hierarchy_mrl.yaml
-├── dags/
-│   ├── arxiv_data_pipeline.py
-│   ├── arxiv_encoder_training.py
-│   └── arxiv_embedding_benchmark.py
-├── data/{raw,interim,processed}/
-├── docs/superpowers/{specs,plans}/
-├── notebooks/
-├── scripts/{collect_data,preprocess_data,train,evaluate}.py
-├── src/arxiv_mrl/
-│   ├── __init__.py
-│   ├── __main__.py
-│   ├── cli.py
-│   ├── data/{collector,preprocessing,dataset,taxonomy}.py
-│   ├── models/{encoder,classification_heads,mrl}.py
-│   ├── training/{trainer,losses}.py
-│   ├── evaluation/{evaluator,metrics,retrieval}.py
-│   └── utils/{config,reproducibility,experiment,logging}.py
-├── tests/
-├── outputs/{checkpoints,logs,results}/
-├── main.py
-├── Makefile
-├── pyproject.toml
-├── uv.lock
-├── .gitignore
-└── README.md
+configs/               data, preprocessing, model, training, pretrain, evaluation, benchmark YAML
+configs/experiments/   the four experiment definitions
+dags/                  Airflow DAGs
+data/{raw,interim,processed}/   generated data (git-ignored, except taxonomy.json and .gitkeep)
+docs/                  design notes, metrics definitions, benchmark guide, plan and status tracker
+outputs/               generated results, checkpoints and benchmark runs (git-ignored)
+scripts/               thin wrappers around the CLI, taxonomy and fixture generators
+src/arxiv_mrl/
+  cli.py               shared command-line entry point
+  data/                collection, cleaning, categories, taxonomy, splits, tokenizer, text views, EDA, validation
+  models/              BiGRU-attention encoder, Matryoshka wrapper, heads
+  training/            datamodule, losses, Lightning module and trainer, contrastive pre-training
+  evaluation/          metrics, retrieval, clustering, scoring, extraction, evaluator, plots
+  embeddings/          text embedders (BoW/TF-IDF + SVD, Word2Vec, MiniLM) behind one interface
+  benchmark/           grid planning, classifiers, tuning, runner, aggregation, significance, custom metrics
+  utils/               config loading, reproducibility, run directories, logging
+tests/                 unit and integration tests; tests/fixtures holds a small corpus
+dags/, Makefile, pyproject.toml, uv.lock
 ```
 
-Each component directory is a Python package. Existing IDE settings and local agent
-skills are preserved. The original IDE demo in `main.py` is now a compatibility CLI.
-Empty data/output/notebook directories are kept using `.gitkeep`; generated content
-is ignored by Git. Existing staged IDE files are not removed from the index.
+## Next steps
 
-## Component responsibilities and interfaces
-
-| Module | Responsibility / boundary |
-| --- | --- |
-| `data.collector` | Resumable OAI metadata acquisition; returns a raw manifest path. |
-| `data.preprocessing` | Canonicalize versions, deduplicate, split chronologically, fit vocabulary on train; returns a processed manifest. Only text composition works now. |
-| `data.dataset` | Immutable `PaperRecord`, typed example/batch contracts and PyTorch dataset skeleton. |
-| `data.taxonomy` | Validated parent links, local JSON loading and variable-depth category paths. No official category mapping is bundled yet. |
-| `models.encoder` | Random token embeddings, masked bidirectional GRU, attention pooling and 512-dimensional projection. |
-| `models.classification_heads` | Linear heads indexed by embedding dimension and taxonomy level; class counts come from label maps. |
-| `models.mrl` | Common fixed/MRL classifier composition; nested embeddings are leading prefixes of the same representation. |
-| `training.losses` | Configured dimension/level weights, missing-level masks and the proposed hierarchy term. |
-| `training.trainer` | Seeded PyTorch optimization, validation selection and checkpoint persistence. |
-| `evaluation.metrics` | Accuracy, macro/micro F1 and consistency of independently predicted hierarchy paths. |
-| `evaluation.retrieval` | Held-out cosine retrieval: precision@k, recall@k and MRR at each prefix width. |
-| `evaluation.evaluator` | Checkpoint-to-results orchestration with a shared comparison schema. |
-| `evaluation.plots` | PNG plots written by `evaluate` next to `metrics.json` (`plots/`): metrics vs width, group/category confusion, per-class F1, UMAP. Disable with `--no-plots` or `evaluation.plots: false`. |
-| `utils` | Strict YAML loading, seeds, logging, safe run names and resolved-config snapshots. |
-| `cli`, `scripts`, `Makefile`, `dags` | Shared stage entry points and manually triggered task ordering. |
-
-Encoder input is `token_ids: [B,T]` plus boolean `attention_mask: [B,T]`.
-The encoder returns `[B,512]`; classification logits are
-`dict[dimension, dict[level, Tensor[B,C_level]]]`. Targets and validity masks are
-per level, with shape `[B]`. Missing archives are masked, not represented by
-fabricated classes. A future collate function converts `PaperExample` to `PaperBatch`.
-`PaperDataset` receives the shared training-fitted vocabulary, per-level label maps,
-taxonomy and token limit explicitly. `ClassificationLoss` receives the same label
-maps to relate tensor class indices to taxonomy node IDs.
-
-## Four experiments
-
-Shared YAML files are loaded with one selected experiment; unknown/missing keys,
-invalid dimensions, unsupported pretrained settings and incompatible variants fail.
-Values in these files are initial research settings, not tuned or validated findings.
-
-| Config name | Representation | Supervised heads |
-| --- | --- | --- |
-| `baseline` | Fixed (default 512; configurable single supported width) | Primary category |
-| `mrl` | Nested 32/64/128/256/512 prefixes | Primary category at each width |
-| `hierarchical` | Fixed | Group/archive/category, masking absent levels |
-| `hierarchy_mrl` | Nested prefixes | Hierarchy heads and hierarchy term at each width |
-
-The experiment files declare `dimension_weights` and `loss_weights`. Training YAML
-selects the loss, seed, optimizer settings, checkpoint metric and evaluation metrics.
-Only cross-entropy is currently an accepted planned loss; additional choices should
-be added with their implementations and tests. The mathematical hierarchy loss,
-prefix normalization and head-sharing policy remain research decisions.
-
-```sh
-make validate EXPERIMENT=hierarchy_mrl
-make train EXPERIMENT=mrl ARGS="--validate-only"
-make pipeline EXPERIMENT=baseline ARGS="--validate-only"
-```
-
-Validation loads configuration only: it does not check for future data, create a
-run, download anything or train. Without `--validate-only`, unfinished stage commands
-fail with a traceback and nonzero exit. `make pipeline` runs stages sequentially and
-stops on failure; it will not present a successful placeholder workflow.
-
-Direct entry points are also available after setup:
-
-```sh
-uv run arxiv-mrl validate --experiment mrl
-uv run python scripts/train.py --validate-only
-uv run python -m arxiv_mrl validate
-```
-
-Use `--root /path/to/repository` when invoking the CLI outside the repository root.
-Configs and artifact paths refer to that root. Configs are research files in the
-checkout rather than packaged wheel resources. A future evaluation accepts an
-explicit `--checkpoint` path; checkpoint handoff between Airflow tasks remains to be
-implemented along with training manifests.
-
-## Data and taxonomy contracts
-
-Acquire title/abstract metadata through arXiv's OAI endpoint, with checkpointed
-resumption, provenance and rate-limit handling. Bulk metadata harvesting is described
-in [arXiv's bulk-access documentation](https://info.arxiv.org/help/bulk_data.html).
-Do not crawl individual abstract pages to collect this corpus.
-
-`PaperRecord` preserves canonical arXiv ID, title, abstract, original submission date,
-explicit primary category, and all cross-listed categories. Do not substitute an OAI
-update/datestamp for the first submission date or infer primary category from a
-sorted category list. Canonicalize version IDs before deduplication; identify normalized
-text duplicates across IDs, retain a deterministic representative, and group by the
-earliest original date before splitting. Date ties must stay in the same split.
-Corpus selection and actual date boundaries go in the processed manifest. Fit
-vocabulary and label mappings using training data; explicitly report categories
-unseen in training rather than silently removing them from the test set.
-
-Use the [official arXiv taxonomy](https://arxiv.org/category_taxonomy) to create a
-versioned local `data/interim/taxonomy.json` artifact. Its schema is:
-
-```text
-{ "source": <official URL>, "version": <snapshot date or digest>,
-  "nodes": [{"id": <unique ID>, "level": "group" | "archive" | "category",
-             "parent": <parent ID or null>}, ...] }
-```
-
-Use namespaced group/archive IDs to avoid collisions with category IDs. Some paths
-have a distinct archive node; others are group/category. Explicitly handle historical
-aliases and retired categories when creating the mapping. The tests contain a tiny
-fixture to check traversal; it is **not** a usable or complete arXiv taxonomy.
-
-## Reproducibility, artifacts and comparison
-
-Seed helpers cover Python, NumPy, PyTorch and DataLoader workers. Pass a seeded
-`torch.Generator` to future DataLoaders as well. Deterministic Torch operations are
-enabled by default, which can reject unsupported operations. Fix data manifests,
-dependency versions, hardware and ordering too; a seed alone does not guarantee
-identical results across platforms. Set `PYTHONHASHSEED` before Python startup if
-future processing depends on hashed iteration order.
-
-The provided `create_run` helper uses:
-
-```text
-outputs/<experiment>/<UTC timestamp>-<unique suffix>/
-├── config.yaml
-├── environment.json
-├── checkpoints/          # planned: best.pt, last.pt
-├── logs/                 # planned: run.log, epoch history
-└── results/              # planned: metrics.json, predictions, retrieval metrics
-```
-
-It refuses existing run IDs. The top-level output folders are reserved placeholders;
-actual future runs should use the per-experiment layout. CLI logs go to stderr.
-Run file logging and model checkpoint writing are scaffolded, not implemented.
-Checkpoints must carry model/optimizer and RNG states, vocabulary, label mappings,
-resolved configuration and dataset/taxonomy provenance. Never overwrite another run.
-
-Planned comparison rows contain experiment, seed, dimension, split, manifest/taxonomy
-identifiers and metrics. Compare all four variants on identical manifests and seeds,
-reporting per-dimension accuracy/F1, hierarchy consistency and retrieval metrics.
-Measure hierarchy consistency on independent predictions before constrained decoding;
-reconstructing ancestors from a category always produces a valid path. Retrieval
-requires disjoint queries/corpus, defined ties and zero-relevance handling, and bounded
-memory. No comparison table of fabricated results is provided.
-
-## Airflow workflow (Linux / WSL2)
-
-Airflow's [supported platforms](https://airflow.apache.org/docs/apache-airflow/stable/installation/prerequisites.html)
-require POSIX; Windows users should run this section inside WSL2. Create the ML
-environment with `make setup` inside that environment too; do not reuse a Windows
-`.venv`. Keep both `uv` and `make` on the Airflow worker's PATH.
-
-```sh
-make workflow-install     # separate .airflow-venv, Python 3.12 by default
-make airflow-check        # import real DAG and verify its graph
-make airflow              # foreground local standalone service
-# In another terminal, after the service is ready:
-make airflow-trigger EXPERIMENT=hierarchy_mrl
-```
-
-Installation uses the pinned Airflow version from the workflow dependency group and
-the [official version/Python constraints](https://airflow.apache.org/docs/apache-airflow/3.1.8/installation/installing-from-pypi.html).
-`AIRFLOW_PYTHON` is configurable if matching constraints exist and the version is at least 3.12.
-Airflow artifacts stay under ignored `.airflow/`.
-
-The DAG has `schedule=None`, no catchup, no retries and one active run:
-`collect → preprocess → train → evaluate`. It calls the same Make targets with a
-validated experiment parameter. Parsing performs no acquisition or model work.
-Triggering it today fails at the unimplemented collector; it does not claim success.
-The standalone service is for local development, not a deployed shared system.
-
-## Training stages: contrastive pre-training, then supervised fine-tuning
-
-```sh
-make pretrain EXPERIMENT=mrl                    # stage 1: self-supervised, no labels
-make train EXPERIMENT=mrl INIT_FROM=latest      # stage 2: fine-tune from that encoder
-make train EXPERIMENT=mrl                       # optional: from scratch, for comparison
-make evaluate EXPERIMENT=mrl                    # newest `train` run
-```
-
-Stage 1 trains the encoder on the training split only, ignoring labels. Two augmented
-views of each paper (random contiguous crop, token dropout, plus the encoder's own
-dropout) are positives; the other papers in the batch are negatives (symmetric InfoNCE).
-The loss is applied to every active Matryoshka prefix of the L2-normalized embedding.
-All four experiments pre-train the same way; the taxonomy is used only in stage 2.
-Stage 2 loads the encoder weights into a fresh model with new heads, trains the heads
-for `finetune_freeze_epochs`, then unfreezes the encoder at `finetune_encoder_lr_scale`
-times the base learning rate. Settings live in `configs/pretrain.yaml`; pre-training
-runs are written to `outputs/pretrain-<experiment>/`, and the fine-tuned run records
-`init_from` in its provenance and in `metrics.json`.
-
-## Implemented versus scaffolded
-
-- **Implemented:** packaging and lockfile, YAML config validation, four experiment
-  definitions, record/tensor types, text composition, taxonomy validation/traversal
-  and JSON loading, seed helpers, run-directory/config/environment snapshots, stderr
-  logging, CLI validation, script entry points, Make targets and a manual Airflow DAG.
-- **Also implemented:** the OAI collector, preprocessing and tensor cache, the BiGRU
-  attention encoder, per-width heads, MRL forward pass, hierarchy-aware loss,
-  Lightning trainer and checkpoints, contrastive pre-training, classification,
-  retrieval and clustering metrics, and checkpoint evaluation.
-- **Not yet implemented:** the Phase 2 baseline benchmark grid (`arxiv-mrl bench`)
-  and result comparison across experiments.
-- **Verification:** `make check` runs Ruff, mypy and pytest. Core tests require no
-  network or dataset. The runtime DAG test skips without Airflow; run
-  `make airflow-check` in the supported environment to cover it.
-
-## Next implementation steps
-
-1. Build the resumable metadata collector and official versioned taxonomy; validate
-   primary-category extraction on a small real sample before collecting the full corpus.
-2. Implement canonicalization/deduplication, chronological manifests, train-only
-   vocabulary and masked batches. Test leakage and date ties on controlled fixtures.
-3. Implement the scratch BiGRU attention baseline with training and evaluation on
-   a small subset, then add MRL and hierarchy losses incrementally using the same
-   data manifests, seeds and result schema.
+1. Harvest the full corpus with `make collect-all` and check the cleaning, category and split reports.
+2. Train the four experiments on the full corpus and check that the training curves and checkpoints look
+   sane.
+3. Run the benchmark on the trained checkpoints and review the custom metrics (HACE, TAS, CDI) alongside
+   classification accuracy.
+4. Add temporal drift and bootstrap confidence intervals before writing up.
