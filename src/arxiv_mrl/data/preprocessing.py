@@ -13,6 +13,7 @@ import pandas as pd
 import yaml
 from tqdm import tqdm
 
+from arxiv_mrl.data.categories import CategoryNormalizer, load_categories_config
 from arxiv_mrl.data.class_weights import compute_class_weights, save_class_weights
 from arxiv_mrl.data.cleaning import Cleaner, CleaningConfig
 from arxiv_mrl.data.collector import canonicalize_arxiv_id, clean_text
@@ -36,6 +37,14 @@ def _load_preprocessing_config(root: Path) -> dict[str, Any]:
     with path.open("r", encoding="utf-8") as f:
         data = yaml.safe_load(f)
         return data if isinstance(data, dict) else {}
+
+
+def _build_category_normalizer(root: Path) -> CategoryNormalizer:
+    """Build a :class:`CategoryNormalizer` from the ``categories:`` block in
+    ``configs/preprocessing.yaml`` (see :func:`load_categories_config`)."""
+    pre_cfg = _load_preprocessing_config(root)
+    cat_cfg = load_categories_config(pre_cfg.get("categories", {}), root)
+    return CategoryNormalizer(**cat_cfg)
 
 
 def deduplicate_records(
@@ -264,6 +273,31 @@ def split_records(
     df = pd.DataFrame(rows)
     logger.info("Split distribution: %s", df["split"].value_counts().to_dict())
     return df
+
+
+def _apply_rare_class_policy(
+    df: pd.DataFrame,
+    normalizer: CategoryNormalizer,
+    taxonomy: Taxonomy,
+    processed_dir: Path,
+) -> pd.DataFrame:
+    """Apply rare-class remapping + unseen-category tracking (requires ``split`` column).
+
+    Recomputes ``category_depth`` for any row whose ``primary_category`` was
+    remapped (e.g. merged to a synthetic ``<parent>.other`` bucket) and writes
+    ``label_report.json`` alongside the other processed-data side-car reports.
+    """
+    records = df.to_dict("records")
+    records = normalizer.run(records, taxonomy_categories=taxonomy.categories)
+
+    for r in records:
+        try:
+            r["category_depth"] = len(taxonomy.path(str(r["primary_category"])))
+        except (KeyError, ValueError):
+            r["category_depth"] = 1
+
+    normalizer.save_label_report(processed_dir / "label_report.json", records)
+    return pd.DataFrame(records)
 
 
 def fit_vocabulary(
@@ -508,7 +542,12 @@ def preprocess(
                 f"Taxonomy artifact missing at {taxonomy_path}. Run scripts/create_taxonomy.py first."
             )
         tax = Taxonomy.from_json(taxonomy_path)
+
+        normalizer = _build_category_normalizer(root)
+        deduped = normalizer.normalize(deduped)
+
         df = split_records(drop_unknown_categories(deduped, tax), config.split_ratios, tax)
+        df = _apply_rare_class_policy(df, normalizer, tax, processed_dir)
         df.to_pickle(processed_pkl)
         df[["arxiv_id", "split_chrono", "split_random"]].to_parquet(
             processed_dir / "splits.parquet", index=False
@@ -593,28 +632,13 @@ def preprocess(
         return processed_dir / "tensors"
 
     elif step == "all":
-        records = _load_manifest_records(raw_manifest_path)
-        deduped = deduplicate_records(records)
-        with dedup_manifest_path.open("w", encoding="utf-8") as mf:
-            for item in deduped:
-                mf.write(json.dumps(item) + "\n")
-
-        if not taxonomy_path.exists():
-            raise FileNotFoundError(
-                f"Taxonomy artifact missing at {taxonomy_path}. Run scripts/create_taxonomy.py first."
-            )
-        tax = Taxonomy.from_json(taxonomy_path)
-        df = split_records(drop_unknown_categories(deduped, tax), config.split_ratios, tax)
-        df.to_pickle(processed_pkl)
-        df[["arxiv_id", "split_chrono", "split_random"]].to_parquet(
-            processed_dir / "splits.parquet", index=False
-        )
-        with processed_jsonl.open("w", encoding="utf-8") as f:
-            for _, row in df.iterrows():
-                f.write(json.dumps(row.to_dict()) + "\n")
+        df = _ensure_split()
 
         fit_vocabulary(df, config.min_token_frequency, vocab_path)
 
+        if not taxonomy_path.exists():
+            raise FileNotFoundError(f"Taxonomy artifact missing at {taxonomy_path}")
+        tax = Taxonomy.from_json(taxonomy_path)
         fit_label_maps(df, tax, label_maps_path)
 
         pre_cfg = _load_preprocessing_config(root)

@@ -251,11 +251,16 @@ def main(argv: Sequence[str] | None = None) -> int:
                 parser.error(f"Processed manifest not found: {proc_path}")
             records = _load_records(proc_path)
             cr_path = root / data_config.processed_dir / "cleaning_report.json"
+            proc_tax_cats = tax_cats
+            if proc_tax_cats is not None:
+                from arxiv_mrl.data.categories import synthetic_other_categories
+
+                proc_tax_cats = proc_tax_cats | synthetic_other_categories(tax.categories)
             return run_validation_cli(
                 "processed",
                 records,
                 expected_ratios=data_config.split_ratios,
-                taxonomy_categories=tax_cats,
+                taxonomy_categories=proc_tax_cats,
                 cleaning_report_path=cr_path if cr_path.exists() else None,
             )
     elif cmd == "eda":
