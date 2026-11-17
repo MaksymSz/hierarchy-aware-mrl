@@ -34,6 +34,11 @@ embedders:
   - {name: "ckpt:mrl"}
   - {name: "ckpt:hierarchical"}
   - {name: "ckpt:hierarchy_mrl"}
+  # Same four experiments with the RoPE Transformer encoder (make train EXPERIMENT=<name>_transformer).
+  - {name: "ckpt:baseline_transformer"}
+  - {name: "ckpt:mrl_transformer"}
+  - {name: "ckpt:hierarchical_transformer"}
+  - {name: "ckpt:hierarchy_mrl_transformer"}
 
 classifiers:
   - name: logreg

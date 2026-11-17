@@ -87,12 +87,22 @@ Unknown keys and invalid values are rejected when the config loads.
 | `mrl` | Matryoshka 32/64/128/256/512 | category at each width | no |
 | `hierarchical` | fixed 512-d | group, archive, category | yes |
 | `hierarchy_mrl` | Matryoshka 32/64/128/256/512 | group, archive, category at each width | yes (proposed method) |
+| `*_transformer` | same four, with the Transformer encoder | as above | as above |
 
-**Encoder.** The default encoder is the BiGRU (`configs/model.yaml`). Add `--model model_transformer`
-(for example `make train EXPERIMENT=mrl ARGS="--model model_transformer"`) to train the from-scratch
-RoPE/RMSNorm/SwiGLU Transformer instead. BiGRU and Transformer runs of one experiment share an output
-folder, so pass the same `--model` to `evaluate`; a mismatch is rejected with a config error. The
-benchmark grid still uses the default model config.
+**Encoders.** Every experiment also exists with the from-scratch RoPE/RMSNorm/SwiGLU Transformer
+encoder, as `<experiment>_transformer` (`baseline_transformer`, `mrl_transformer`,
+`hierarchical_transformer`, `hierarchy_mrl_transformer`). Each is the same experiment as its BiGRU
+twin (same widths, heads and loss weights) with `model_config: model_transformer`, so the two
+encoders are directly comparable. They train, evaluate and benchmark like any other experiment:
+
+```sh
+make train EXPERIMENT=hierarchy_mrl_transformer
+make evaluate EXPERIMENT=hierarchy_mrl_transformer
+```
+
+`configs/benchmark.yaml` lists all eight as `ckpt:<experiment>`. `--model <name>` overrides an
+experiment's model config for a one-off run (for example a Transformer run of `mrl`); such a run lands
+in the same folder as the experiment's own runs, so prefer the `_transformer` experiments.
 
 Loss: per width and per level, cross-entropy weighted by `loss_weights`; for hierarchy-aware
 experiments, a KL term that aligns the category distribution, projected onto groups, with the group
@@ -142,7 +152,7 @@ make bench-aggregate bench-significance bench-report
 ```
 
 - **Embedders:** BoW-SVD, TF-IDF-SVD, Word2Vec (skip-gram and CBOW), MiniLM (zero-shot), and the
-  four trained encoders (`ckpt:<experiment>`).
+  eight trained encoders, four BiGRU and four Transformer (`ckpt:<experiment>`).
 - **Widths:** 32, 64, 128, 256, 384, 512 (widths above an embedder's native size are skipped).
 - **Reductions:** `prefix` and `pca` (PCA fitted on train). Nested embedders use `prefix` only.
 - **Classifiers:** logistic regression, kNN (cosine), nearest centroid, hierarchical top-down logistic

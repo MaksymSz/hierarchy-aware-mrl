@@ -1,0 +1,8 @@
+name: hierarchical_transformer
+representation: fixed
+hierarchy_aware: true
+active_dimensions: [512]
+head_levels: [group, archive, category]
+dimension_weights: {512: 1.0}
+loss_weights: {group: 0.25, archive: 0.5, category: 1.0, hierarchy: 0.1}
+model_config: model_transformer

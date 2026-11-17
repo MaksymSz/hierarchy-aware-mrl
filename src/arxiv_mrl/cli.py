@@ -74,7 +74,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument("--experiment", default="baseline", help="Name in configs/experiments/")
     parser.add_argument(
-        "--model", default="model", help="Model config name in configs/ (e.g. model_transformer)"
+        "--model",
+        default=None,
+        help="Override the experiment's model config (name in configs/, e.g. model_transformer)",
     )
     parser.add_argument(
         "--validate-only", action="store_true", help="Validate config; no stage work"

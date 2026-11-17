@@ -29,7 +29,7 @@ from arxiv_mrl.training.pretrain import (
     load_pretrained_encoder_state,
     pretrain_run_name,
 )
-from arxiv_mrl.utils.config import ProjectConfig, model_section_matches
+from arxiv_mrl.utils.config import ExperimentConfig, ModelConfig, ProjectConfig, section_matches
 
 logger = logging.getLogger(__name__)
 
@@ -66,13 +66,8 @@ def load_checkpoint(
     if meta is None:
         raise ValueError(f"{path} lacks {CHECKPOINT_KEY!r} metadata; not a Trainer.fit checkpoint")
     saved, current = meta["config"], config.to_dict()
-    for section in ("experiment", "model"):
-        same = (
-            model_section_matches(saved[section], current[section])
-            if section == "model"
-            else saved[section] == current[section]
-        )
-        if not same:
+    for section, cls in (("experiment", ExperimentConfig), ("model", ModelConfig)):
+        if not section_matches(saved[section], current[section], cls):
             raise ValueError(
                 f"Checkpoint {section} config differs from the requested experiment "
                 f"{config.experiment.name!r}; pass the matching --experiment"

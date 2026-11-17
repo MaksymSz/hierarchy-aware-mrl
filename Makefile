@@ -24,7 +24,7 @@ help:
 	@echo "setup | lock | check | format | smoke | build"
 	@echo "validate | collect | merge | preprocess | pretrain | train | evaluate | pipeline"
 	@echo "workflow-install | airflow | airflow-check | airflow-trigger | airflow-trigger-full (Linux/WSL2)"
-	@echo "Options: EXPERIMENT=baseline/mrl/hierarchical/hierarchy_mrl ARGS=--validate-only"
+	@echo "Options: EXPERIMENT=baseline/mrl/hierarchical/hierarchy_mrl (+ _transformer variants) ARGS=--validate-only"
 	@echo "bench-plan | bench-embed | bench-run | bench-metrics | bench-aggregate | bench-significance | bench-report | bench"
 	@echo "         BENCH_CONFIG=configs/benchmark.yaml FAMILY=baselines|encoders SHARD=0/4 TUNING=none|grid|random"
 	@echo "mlflow  (UI at http://$(MLFLOW_HOST):$(MLFLOW_PORT); override with MLFLOW_PORT=...)"
@@ -61,6 +61,10 @@ smoke:
 	$(UV) run --locked arxiv-mrl validate --experiment mrl
 	$(UV) run --locked arxiv-mrl validate --experiment hierarchical
 	$(UV) run --locked arxiv-mrl validate --experiment hierarchy_mrl
+	$(UV) run --locked arxiv-mrl validate --experiment baseline_transformer
+	$(UV) run --locked arxiv-mrl validate --experiment mrl_transformer
+	$(UV) run --locked arxiv-mrl validate --experiment hierarchical_transformer
+	$(UV) run --locked arxiv-mrl validate --experiment hierarchy_mrl_transformer
 
 validate:
 	$(UV) run --locked arxiv-mrl validate --experiment "$(EXPERIMENT)" $(ARGS)

@@ -40,7 +40,7 @@ flowchart TD
 ## 2. Phase 1: Deep Representation Learning (Encoder Training)
 
 ### 2.1 Model Architecture: Scratch Encoder with Matryoshka Projections
-Two interchangeable encoders share the contract `(token_ids, attention_mask) -> [B, 512]`. `configs/model.yaml` (default) selects the BiGRU; `--model model_transformer` selects the Transformer. Neither uses pretrained weights.
+Two interchangeable encoders share the contract `(token_ids, attention_mask) -> [B, 512]`. Each experiment names its encoder with `model_config`: the four base experiments use `configs/model.yaml` (BiGRU) and the `<experiment>_transformer` twins use `configs/model_transformer.yaml`. Neither uses pretrained weights.
 
 - **Embedding Layer**: Vocabulary size $V \approx 30{,}000$, padding index 0, embedding dimension $E = 128$ (BiGRU) or $E = 256$ (Transformer).
 - **BiGRU encoder** (`bigru_attention`): Bidirectional GRU (1 layer, hidden size $H = 256$, concatenated output $2H = 512$).

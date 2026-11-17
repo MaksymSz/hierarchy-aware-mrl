@@ -22,7 +22,7 @@ from arxiv_mrl.models.encoder import build_encoder
 from arxiv_mrl.training.datamodule import ArxivDataModule, CachedTensorDataset
 from arxiv_mrl.training.losses import ContrastiveLoss
 from arxiv_mrl.training.trainer import _ACCELERATORS, Trainer, _flatten
-from arxiv_mrl.utils.config import PretrainConfig, ProjectConfig, model_section_matches
+from arxiv_mrl.utils.config import ModelConfig, PretrainConfig, ProjectConfig, section_matches
 from arxiv_mrl.utils.experiment import create_run
 from arxiv_mrl.utils.reproducibility import (
     capture_rng_state,
@@ -296,7 +296,7 @@ def load_pretrained_encoder_state(
     meta = ckpt.get(CHECKPOINT_KEY)
     if not meta or meta.get("stage") != STAGE:
         raise ValueError(f"{path} is not a pre-training checkpoint (stage={STAGE!r} expected)")
-    if not model_section_matches(meta["config"]["model"], config.to_dict()["model"]):
+    if not section_matches(meta["config"]["model"], config.to_dict()["model"], ModelConfig):
         raise ValueError("Pre-trained encoder was built with a different model config")
     if meta["vocabulary"] != dict(vocabulary):
         raise ValueError(

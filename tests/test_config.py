@@ -54,7 +54,7 @@ def test_bad_shared_config_rejected(section: str, key: str, value: object, tmp_p
 
 import shutil  # noqa: E402
 
-from arxiv_mrl.utils.config import model_section_matches  # noqa: E402
+from arxiv_mrl.utils.config import ExperimentConfig, ModelConfig, section_matches  # noqa: E402
 
 
 def _transformer_root(tmp_path: Path, **overrides: object) -> Path:
@@ -97,5 +97,32 @@ def test_model_section_matches_fills_defaults_for_old_checkpoints() -> None:
     current = load_config(ROOT, "baseline").to_dict()["model"]
     dropped = ("num_heads", "ffn_multiplier", "rope_theta")
     old = {k: v for k, v in current.items() if k not in dropped}
-    assert model_section_matches(old, current)
-    assert not model_section_matches({**old, "hidden_dim": 999}, current)
+    assert section_matches(old, current, ModelConfig)
+    assert not section_matches({**old, "hidden_dim": 999}, current, ModelConfig)
+
+
+def test_section_matches_fills_experiment_defaults_for_old_checkpoints() -> None:
+    current = load_config(ROOT, "mrl").to_dict()["experiment"]
+    old = {k: v for k, v in current.items() if k != "model_config"}
+    assert section_matches(old, current, ExperimentConfig)
+
+
+@pytest.mark.parametrize("name", ["baseline", "mrl", "hierarchical", "hierarchy_mrl"])
+def test_transformer_experiments_use_transformer_model_with_same_setup(name: str) -> None:
+    base = load_config(ROOT, name)
+    variant = load_config(ROOT, f"{name}_transformer")
+    assert variant.model.encoder == "transformer" and base.model.encoder == "bigru_attention"
+    for field in (
+        "representation",
+        "hierarchy_aware",
+        "active_dimensions",
+        "head_levels",
+        "dimension_weights",
+        "loss_weights",
+    ):
+        assert getattr(variant.experiment, field) == getattr(base.experiment, field), field
+
+
+def test_model_flag_overrides_experiment_model_config() -> None:
+    config = load_config(ROOT, "mrl_transformer", model="model")
+    assert config.model.encoder == "bigru_attention"

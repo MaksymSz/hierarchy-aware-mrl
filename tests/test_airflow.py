@@ -116,7 +116,16 @@ def test_encoder_training_dag_structure() -> None:
     assert dag.max_active_runs == 1
 
     task_ids = set(dag.task_ids)
-    for exp in ("baseline", "mrl", "hierarchical", "hierarchy_mrl"):
+    for exp in (
+        "baseline",
+        "mrl",
+        "hierarchical",
+        "hierarchy_mrl",
+        "baseline_transformer",
+        "mrl_transformer",
+        "hierarchical_transformer",
+        "hierarchy_mrl_transformer",
+    ):
         task_id = f"train_{exp}"
         assert task_id in task_ids
         assert dag.get_task(task_id).downstream_task_ids == {"gate_emit_asset"}

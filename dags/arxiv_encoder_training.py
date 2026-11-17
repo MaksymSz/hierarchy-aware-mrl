@@ -7,6 +7,7 @@ Tasks:
   - train_mrl: Matryoshka representation learning (32..512)
   - train_hierarchical: fixed 512-d with hierarchical loss
   - train_hierarchy_mrl: Matryoshka with hierarchical loss
+  - train_<experiment>_transformer: the same four with the RoPE Transformer encoder
 Emits: Asset("arxiv://encoder_checkpoints")
 """
 
@@ -24,7 +25,8 @@ ROOT = Path(__file__).resolve().parents[1]
 processed_dataset = Asset("arxiv://processed_dataset")
 encoder_checkpoints = Asset("arxiv://encoder_checkpoints")
 
-EXPERIMENTS = ("baseline", "mrl", "hierarchical", "hierarchy_mrl")
+BIGRU_EXPERIMENTS = ("baseline", "mrl", "hierarchical", "hierarchy_mrl")
+EXPERIMENTS = BIGRU_EXPERIMENTS + tuple(f"{e}_transformer" for e in BIGRU_EXPERIMENTS)
 
 
 def _emit_enabled(params: dict[str, object], dag_run: object = None) -> bool:

@@ -128,6 +128,7 @@ class ExperimentConfig:
     head_levels: tuple[str, ...]
     dimension_weights: dict[int, float]
     loss_weights: dict[str, float]
+    model_config: str = "model"  # configs/<model_config>.yaml; the encoder this experiment trains
 
 
 @dataclass(frozen=True)
@@ -148,13 +149,17 @@ def _has_default(f: Field[Any]) -> bool:
     return f.default is not MISSING or f.default_factory is not MISSING
 
 
-def model_section_matches(saved: Mapping[str, Any], current: Mapping[str, Any]) -> bool:
-    """Compare a checkpoint's stored model config with the current one.
+def section_matches(
+    saved: Mapping[str, Any],
+    current: Mapping[str, Any],
+    section: type[ModelConfig | ExperimentConfig],
+) -> bool:
+    """Compare a checkpoint's stored config section with the current one.
 
     Fields added after the checkpoint was written are filled with their defaults, so older
     checkpoints stay loadable.
     """
-    defaults = {f.name: f.default for f in fields(ModelConfig) if f.default is not MISSING}
+    defaults = {f.name: f.default for f in fields(section) if f.default is not MISSING}
     return {**defaults, **dict(saved)} == dict(current)
 
 
@@ -231,19 +236,26 @@ def _number(value: object, minimum: float = 0) -> bool:
     )
 
 
-def load_config(root: Path, experiment: str = "baseline", model: str = "model") -> ProjectConfig:
+def load_config(
+    root: Path, experiment: str = "baseline", model: str | None = None
+) -> ProjectConfig:
     """Load all four sections and reject unsupported/incompatible settings.
 
-    This validates architecture, not the existence of future datasets or checkpoints.
+    The model file is ``model`` if given, else the experiment's ``model_config``. This validates
+    architecture, not the existence of future datasets or checkpoints.
     """
     folder = root / "configs"
+    experiment_section = _section(
+        folder / "experiments" / f"{safe_name(experiment)}.yaml", ExperimentConfig
+    )
+    model_file = safe_name(model if model is not None else experiment_section.model_config)
     pretrain_path = folder / "pretrain.yaml"
     evaluation_path = folder / "evaluation.yaml"
     config = ProjectConfig(
         _section(folder / "data.yaml", DataConfig),
-        _section(folder / f"{safe_name(model)}.yaml", ModelConfig),
+        _section(folder / f"{model_file}.yaml", ModelConfig),
         _section(folder / "training.yaml", TrainingConfig),
-        _section(folder / "experiments" / f"{safe_name(experiment)}.yaml", ExperimentConfig),
+        experiment_section,
         _section(pretrain_path, PretrainConfig) if pretrain_path.exists() else PretrainConfig(),
         _section(evaluation_path, EvaluationConfig)
         if evaluation_path.exists()
