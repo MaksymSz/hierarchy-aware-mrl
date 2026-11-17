@@ -21,7 +21,7 @@ from arxiv_mrl.evaluation.metrics import (
     predicted_paths,
 )
 from arxiv_mrl.models.classification_heads import ClassificationHeads
-from arxiv_mrl.models.encoder import BiGRUAttentionEncoder
+from arxiv_mrl.models.encoder import build_encoder
 from arxiv_mrl.models.mrl import PaperClassifier
 from arxiv_mrl.training.losses import ClassificationLoss
 from arxiv_mrl.utils.config import ProjectConfig
@@ -37,7 +37,7 @@ def build_classifier(
 ) -> PaperClassifier:
     dims = config.experiment.active_dimensions
     return PaperClassifier(
-        BiGRUAttentionEncoder(config.model, vocab_size),
+        build_encoder(config.model, vocab_size),
         ClassificationHeads(dims, class_counts),
         dims,
     )

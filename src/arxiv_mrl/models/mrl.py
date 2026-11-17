@@ -5,13 +5,13 @@ from torch import Tensor, nn
 
 from arxiv_mrl.models import HeadLogits
 from arxiv_mrl.models.classification_heads import ClassificationHeads
-from arxiv_mrl.models.encoder import BiGRUAttentionEncoder
+from arxiv_mrl.models.encoder import Encoder
 
 
 class PaperClassifier(nn.Module):
     def __init__(
         self,
-        encoder: BiGRUAttentionEncoder,
+        encoder: Encoder,
         heads: ClassificationHeads,
         dimensions: tuple[int, ...],
     ) -> None:

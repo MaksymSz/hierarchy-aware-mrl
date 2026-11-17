@@ -300,3 +300,21 @@ def test_trainer_fit_missing_inputs_creates_no_run(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError, match="make preprocess"):
         Trainer(load_config(tmp_path, "baseline")).fit(tmp_path)
     assert not (tmp_path / "outputs").exists()
+
+
+@pytest.mark.parametrize("model_file", ["model", "model_transformer"])
+def test_classifier_builds_and_runs_for_each_encoder(model_file: str) -> None:
+    from arxiv_mrl.training.module import build_classifier
+
+    cfg = load_config(REPO_ROOT, "hierarchy_mrl", model=model_file)
+    cfg = dataclasses.replace(
+        cfg,
+        model=dataclasses.replace(
+            cfg.model, hidden_dim=32, token_embedding_dim=16, dropout=0.0
+        ),
+    )
+    counts = {level: len(LABEL_MAPS[level]) for level in cfg.experiment.head_levels}
+    model = build_classifier(cfg, VOCAB_SIZE, counts)
+    batch = _batch()
+    logits = model(batch["token_ids"], batch["attention_mask"])
+    assert set(logits) == set(cfg.experiment.active_dimensions)

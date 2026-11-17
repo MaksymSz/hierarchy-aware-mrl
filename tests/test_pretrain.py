@@ -273,3 +273,39 @@ def test_pretrain_config_validation(tmp_path: Path) -> None:
     path.write_text(path.read_text(encoding="utf-8").replace("temperature: 0.1", "temperature: 0"))
     with pytest.raises(ValueError, match="temperature"):
         load_config(tmp_path, "mrl")
+
+
+def test_load_pretrained_accepts_checkpoint_saved_before_transformer_fields(
+    tmp_path: Path,
+) -> None:
+    _write_cache(tmp_path)
+    cfg = _cfg(tmp_path)
+    best_pre = Pretrainer(cfg).fit(tmp_path)
+    ckpt = torch.load(best_pre, map_location="cpu", weights_only=False)
+    vocabulary = ckpt["arxiv_mrl"]["vocabulary"]
+    for key in ("num_heads", "ffn_multiplier", "rope_theta"):
+        del ckpt["arxiv_mrl"]["config"]["model"][key]
+    legacy = tmp_path / "legacy.ckpt"
+    torch.save(ckpt, legacy)
+    state = load_pretrained_encoder_state(legacy, cfg, dict(vocabulary))
+    assert any(name.startswith("gru.") for name in state)
+
+
+def test_pretrain_then_finetune_with_transformer_encoder(tmp_path: Path) -> None:
+    _write_cache(tmp_path)
+    base = _cfg(tmp_path)
+    tcfg = load_config(REPO_ROOT, "mrl", model="model_transformer")
+    cfg = dataclasses.replace(
+        base,
+        model=dataclasses.replace(
+            tcfg.model, hidden_dim=32, token_embedding_dim=16, num_layers=2
+        ),
+    )
+    best_pre = Pretrainer(cfg).fit(tmp_path)
+    best_ft = Trainer(cfg).fit(tmp_path, init_from=best_pre)
+    assert best_pre.is_file() and best_ft.is_file()
+    state = load_pretrained_encoder_state(
+        best_pre, cfg, {w: i for i, w in enumerate(
+            torch.load(best_pre, weights_only=False)["arxiv_mrl"]["vocabulary"])}
+    )
+    assert any(name.startswith("blocks.") for name in state)

@@ -18,11 +18,11 @@ from torch import Tensor
 from torch.nn.utils.rnn import pad_sequence
 from torch.utils.data import DataLoader, Dataset
 
-from arxiv_mrl.models.encoder import BiGRUAttentionEncoder
+from arxiv_mrl.models.encoder import build_encoder
 from arxiv_mrl.training.datamodule import ArxivDataModule, CachedTensorDataset
 from arxiv_mrl.training.losses import ContrastiveLoss
 from arxiv_mrl.training.trainer import _ACCELERATORS, Trainer, _flatten
-from arxiv_mrl.utils.config import PretrainConfig, ProjectConfig
+from arxiv_mrl.utils.config import PretrainConfig, ProjectConfig, model_section_matches
 from arxiv_mrl.utils.experiment import create_run
 from arxiv_mrl.utils.reproducibility import (
     capture_rng_state,
@@ -218,7 +218,7 @@ class ContrastiveModule(pl.LightningModule):
         self.config = config
         self.vocabulary = dict(vocabulary)
         self.provenance = dict(provenance or {})
-        self.encoder = BiGRUAttentionEncoder(config.model, len(self.vocabulary))
+        self.encoder = build_encoder(config.model, len(self.vocabulary))
         self.loss_fn = ContrastiveLoss(config.experiment, config.pretrain.temperature)
 
     def _step(self, batch: ViewBatch, prefix: str) -> Tensor:
@@ -296,7 +296,7 @@ def load_pretrained_encoder_state(
     meta = ckpt.get(CHECKPOINT_KEY)
     if not meta or meta.get("stage") != STAGE:
         raise ValueError(f"{path} is not a pre-training checkpoint (stage={STAGE!r} expected)")
-    if meta["config"]["model"] != config.to_dict()["model"]:
+    if not model_section_matches(meta["config"]["model"], config.to_dict()["model"]):
         raise ValueError("Pre-trained encoder was built with a different model config")
     if meta["vocabulary"] != dict(vocabulary):
         raise ValueError(

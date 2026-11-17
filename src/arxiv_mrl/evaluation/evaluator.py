@@ -20,7 +20,7 @@ from arxiv_mrl.evaluation.extraction import (
 from arxiv_mrl.evaluation.plots import write_plots
 from arxiv_mrl.evaluation.scoring import ScoringContext, score_widths
 from arxiv_mrl.evaluation.tracking import log_to_mlflow
-from arxiv_mrl.models.encoder import BiGRUAttentionEncoder
+from arxiv_mrl.models.encoder import build_encoder
 from arxiv_mrl.models.mrl import PaperClassifier
 from arxiv_mrl.training.datamodule import ArxivDataModule
 from arxiv_mrl.training.module import CHECKPOINT_KEY, PaperLightningModule
@@ -29,7 +29,7 @@ from arxiv_mrl.training.pretrain import (
     load_pretrained_encoder_state,
     pretrain_run_name,
 )
-from arxiv_mrl.utils.config import ProjectConfig
+from arxiv_mrl.utils.config import ProjectConfig, model_section_matches
 
 logger = logging.getLogger(__name__)
 
@@ -67,7 +67,12 @@ def load_checkpoint(
         raise ValueError(f"{path} lacks {CHECKPOINT_KEY!r} metadata; not a Trainer.fit checkpoint")
     saved, current = meta["config"], config.to_dict()
     for section in ("experiment", "model"):
-        if saved[section] != current[section]:
+        same = (
+            model_section_matches(saved[section], current[section])
+            if section == "model"
+            else saved[section] == current[section]
+        )
+        if not same:
             raise ValueError(
                 f"Checkpoint {section} config differs from the requested experiment "
                 f"{config.experiment.name!r}; pass the matching --experiment"
@@ -156,7 +161,7 @@ def evaluate(
     if pretrained is not None:
         assert ckpt_path is not None
         device = torch.device(_DEVICES[config.training.device])
-        encoder = BiGRUAttentionEncoder(config.model, len(data.vocabulary))
+        encoder = build_encoder(config.model, len(data.vocabulary))
         encoder.load_state_dict(load_pretrained_encoder_state(ckpt_path, config, data.vocabulary))
         encoder.to(device)
         logger.info("Evaluating pre-trained backbone %s with linear probes", ckpt_path)

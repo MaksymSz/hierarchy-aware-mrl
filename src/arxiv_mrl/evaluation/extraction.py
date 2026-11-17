@@ -13,7 +13,7 @@ from torch.utils.data import DataLoader
 
 from arxiv_mrl.data.dataset import PaperBatch
 from arxiv_mrl.embeddings.base import Embedder
-from arxiv_mrl.models.encoder import BiGRUAttentionEncoder
+from arxiv_mrl.models.encoder import Encoder
 from arxiv_mrl.models.mrl import PaperClassifier
 
 TOP_K_CATEGORY = 3
@@ -105,7 +105,7 @@ def extract_neural(
 
 @torch.inference_mode()
 def extract_encoder(
-    encoder: BiGRUAttentionEncoder,
+    encoder: Encoder,
     test_loader: DataLoader[PaperBatch],
     train_loader: DataLoader[PaperBatch],
     device: torch.device,
