@@ -50,3 +50,52 @@ def test_bad_shared_config_rejected(section: str, key: str, value: object, tmp_p
     path.write_text(yaml.safe_dump(content))
     with pytest.raises(ValueError):
         load_config(tmp_path, "baseline")
+
+
+import shutil  # noqa: E402
+
+from arxiv_mrl.utils.config import model_section_matches  # noqa: E402
+
+
+def _transformer_root(tmp_path: Path, **overrides: object) -> Path:
+    shutil.copytree(ROOT / "configs", tmp_path / "configs")
+    path = tmp_path / "configs" / "model_transformer.yaml"
+    content = yaml.safe_load(path.read_text())
+    content.update(overrides)
+    path.write_text(yaml.safe_dump(content))
+    return tmp_path
+
+
+def test_transformer_config_loads() -> None:
+    config = load_config(ROOT, "baseline", model="model_transformer")
+    assert config.model.encoder == "transformer"
+    assert config.model.hidden_dim % config.model.num_heads == 0
+
+
+def test_default_model_is_still_bigru() -> None:
+    assert load_config(ROOT, "baseline").model.encoder == "bigru_attention"
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"num_heads": 3},
+        {"num_heads": 256},
+        {"hidden_dim": 250, "num_heads": 2},
+        {"ffn_multiplier": 0},
+        {"rope_theta": -1.0},
+        {"encoder": "lstm"},
+    ],
+)
+def test_bad_transformer_config_rejected(overrides: dict, tmp_path: Path) -> None:
+    root = _transformer_root(tmp_path, **overrides)
+    with pytest.raises(ValueError):
+        load_config(root, "baseline", model="model_transformer")
+
+
+def test_model_section_matches_fills_defaults_for_old_checkpoints() -> None:
+    current = load_config(ROOT, "baseline").to_dict()["model"]
+    dropped = ("num_heads", "ffn_multiplier", "rope_theta")
+    old = {k: v for k, v in current.items() if k not in dropped}
+    assert model_section_matches(old, current)
+    assert not model_section_matches({**old, "hidden_dim": 999}, current)

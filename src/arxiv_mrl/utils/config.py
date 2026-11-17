@@ -2,6 +2,7 @@
 
 import math
 import re
+from collections.abc import Mapping
 from dataclasses import MISSING, Field, asdict, dataclass, field, fields
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
@@ -63,6 +64,9 @@ class ModelConfig:
     embedding_dim: int
     matryoshka_dimensions: tuple[int, ...]
     classifier: str
+    num_heads: int = 4
+    ffn_multiplier: float = 8 / 3
+    rope_theta: float = 10000.0
 
 
 @dataclass(frozen=True)
@@ -144,6 +148,16 @@ def _has_default(f: Field[Any]) -> bool:
     return f.default is not MISSING or f.default_factory is not MISSING
 
 
+def model_section_matches(saved: Mapping[str, Any], current: Mapping[str, Any]) -> bool:
+    """Compare a checkpoint's stored model config with the current one.
+
+    Fields added after the checkpoint was written are filled with their defaults, so older
+    checkpoints stay loadable.
+    """
+    defaults = {f.name: f.default for f in fields(ModelConfig) if f.default is not MISSING}
+    return {**defaults, **dict(saved)} == dict(current)
+
+
 def _section[
     ConfigSection: (
         DataConfig,
@@ -217,7 +231,7 @@ def _number(value: object, minimum: float = 0) -> bool:
     )
 
 
-def load_config(root: Path, experiment: str = "baseline") -> ProjectConfig:
+def load_config(root: Path, experiment: str = "baseline", model: str = "model") -> ProjectConfig:
     """Load all four sections and reject unsupported/incompatible settings.
 
     This validates architecture, not the existence of future datasets or checkpoints.
@@ -227,7 +241,7 @@ def load_config(root: Path, experiment: str = "baseline") -> ProjectConfig:
     evaluation_path = folder / "evaluation.yaml"
     config = ProjectConfig(
         _section(folder / "data.yaml", DataConfig),
-        _section(folder / "model.yaml", ModelConfig),
+        _section(folder / f"{safe_name(model)}.yaml", ModelConfig),
         _section(folder / "training.yaml", TrainingConfig),
         _section(folder / "experiments" / f"{safe_name(experiment)}.yaml", ExperimentConfig),
         _section(pretrain_path, PretrainConfig) if pretrain_path.exists() else PretrainConfig(),
@@ -263,8 +277,10 @@ def load_config(root: Path, experiment: str = "baseline") -> ProjectConfig:
         "Token settings must be positive integers",
     )
     _require(
-        m.encoder == "bigru_attention" and m.pretrained is False and m.classifier == "linear",
-        "Use a scratch BiGRU attention encoder and linear classifiers",
+        m.encoder in ("bigru_attention", "transformer")
+        and m.pretrained is False
+        and m.classifier == "linear",
+        "Use a scratch bigru_attention or transformer encoder and linear classifiers",
     )
     _require(
         all(
@@ -274,6 +290,20 @@ def load_config(root: Path, experiment: str = "baseline") -> ProjectConfig:
         "Model dimensions must be positive integers",
     )
     _require(_number(m.dropout) and m.dropout < 1, "dropout must be in [0, 1)")
+    if m.encoder == "transformer":
+        _require(
+            _integer(m.num_heads)
+            and m.hidden_dim % m.num_heads == 0
+            and (m.hidden_dim // m.num_heads) % 2 == 0,
+            "num_heads must divide hidden_dim and leave an even head dimension (RoPE)",
+        )
+        _require(
+            _number(m.ffn_multiplier)
+            and m.ffn_multiplier > 0
+            and _number(m.rope_theta)
+            and m.rope_theta > 0,
+            "ffn_multiplier and rope_theta must be positive",
+        )
     _require(
         all(_integer(x) for x in m.matryoshka_dimensions)
         and m.matryoshka_dimensions == (32, 64, 128, 256, 512)
