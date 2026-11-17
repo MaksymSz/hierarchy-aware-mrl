@@ -39,9 +39,12 @@ flowchart TD
 
 ## 2. Phase 1: Deep Representation Learning (Encoder Training)
 
-### 2.1 Model Architecture: BiGRU-Attention with Matryoshka Projections
-- **Embedding Layer**: Vocabulary size $V \approx 30{,}000$, embedding dimension $E = 128$, padding index 0.
-- **Encoder**: Bidirectional GRU (2 layers, hidden size $H = 256$, concatenated output $2H = 512$).
+### 2.1 Model Architecture: Scratch Encoder with Matryoshka Projections
+Two interchangeable encoders share the contract `(token_ids, attention_mask) -> [B, 512]`. `configs/model.yaml` (default) selects the BiGRU; `--model model_transformer` selects the Transformer. Neither uses pretrained weights.
+
+- **Embedding Layer**: Vocabulary size $V \approx 30{,}000$, padding index 0, embedding dimension $E = 128$ (BiGRU) or $E = 256$ (Transformer).
+- **BiGRU encoder** (`bigru_attention`): Bidirectional GRU (1 layer, hidden size $H = 256$, concatenated output $2H = 512$).
+- **Transformer encoder** (`transformer`): 4 pre-norm blocks with $d_\text{model} = 256$ and 4 heads. Each block has RMSNorm, multi-head self-attention with rotary position embeddings (RoPE, no learned position table), and a SwiGLU feed-forward layer (width about $\tfrac{8}{3} d_\text{model}$), with no biases. Output is a final RMSNorm, then the same attention pooling and a linear projection to 512.
 - **Masked Additive Attention Pooling**:
   $$\alpha_t = \frac{\exp(w^\top \tanh(W h_t))}{\sum_{j=1}^T \exp(w^\top \tanh(W h_j))}, \quad e_{\text{full}} = \sum_{t=1}^T \alpha_t h_t \in \mathbb{R}^{512}$$
 - **MRL Prefix Slicing**:

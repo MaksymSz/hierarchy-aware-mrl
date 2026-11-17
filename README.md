@@ -4,7 +4,7 @@ A master's Advanced Data Mining project: classify scientific papers into their a
 primary category from title and abstract, using a text encoder trained from scratch.
 
 ```text
-title + abstract → tokenizer → BiGRU + attention encoder → 512-d embedding
+title + abstract → tokenizer → BiGRU + attention encoder (or RoPE Transformer) → 512-d embedding
                  → Matryoshka prefixes (32 … 512) → linear heads → group / archive / category
 ```
 
@@ -87,6 +87,12 @@ Unknown keys and invalid values are rejected when the config loads.
 | `mrl` | Matryoshka 32/64/128/256/512 | category at each width | no |
 | `hierarchical` | fixed 512-d | group, archive, category | yes |
 | `hierarchy_mrl` | Matryoshka 32/64/128/256/512 | group, archive, category at each width | yes (proposed method) |
+
+**Encoder.** The default encoder is the BiGRU (`configs/model.yaml`). Add `--model model_transformer`
+(for example `make train EXPERIMENT=mrl ARGS="--model model_transformer"`) to train the from-scratch
+RoPE/RMSNorm/SwiGLU Transformer instead. BiGRU and Transformer runs of one experiment share an output
+folder, so pass the same `--model` to `evaluate`; a mismatch is rejected with a config error. The
+benchmark grid still uses the default model config.
 
 Loss: per width and per level, cross-entropy weighted by `loss_weights`; for hierarchy-aware
 experiments, a KL term that aligns the category distribution, projected onto groups, with the group
@@ -198,7 +204,7 @@ stage does not start the next one twice.
 | Packaging, config validation, Make and CLI | Implemented and tested |
 | OAI collector, cleaning, categories, taxonomy, splits, vocabulary, tensor cache | Implemented and tested. Run on a small local sample (about 2,800 papers); full harvest pending |
 | Validation gates and EDA report | Implemented and tested |
-| BiGRU-attention encoder, Matryoshka heads, hierarchy-aware loss, Lightning training | Implemented and tested on synthetic data. Not yet trained on the real corpus |
+| BiGRU-attention and RoPE Transformer encoders, Matryoshka heads, hierarchy-aware loss, Lightning training | Implemented and tested on synthetic data. Not yet trained on the real corpus |
 | Contrastive pre-training and fine-tuning hand-off | Implemented and tested. Not yet run on real data |
 | Classification, retrieval and clustering metrics; plots | Implemented and tested |
 | Embedding benchmark and custom metrics | Implemented and run end to end on the local sample. Torch-dependent paths are verified only on synthetic data |
@@ -224,7 +230,7 @@ scripts/               thin wrappers around the CLI, taxonomy and fixture genera
 src/arxiv_mrl/
   cli.py               shared command-line entry point
   data/                collection, cleaning, categories, taxonomy, splits, tokenizer, text views, EDA, validation
-  models/              BiGRU-attention encoder, Matryoshka wrapper, heads
+  models/              BiGRU-attention and RoPE Transformer encoders, Matryoshka wrapper, heads
   training/            datamodule, losses, Lightning module and trainer, contrastive pre-training
   evaluation/          metrics, retrieval, clustering, scoring, extraction, evaluator, plots
   embeddings/          text embedders (BoW/TF-IDF + SVD, Word2Vec, MiniLM) behind one interface
