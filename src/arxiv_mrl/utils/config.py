@@ -67,6 +67,7 @@ class ModelConfig:
     num_heads: int = 4
     ffn_multiplier: float = 8 / 3
     rope_theta: float = 10000.0
+    embedding_init_std: float = 1.0  # BiGRU token embeddings; 1.0 = torch default N(0, 1)
 
 
 @dataclass(frozen=True)
@@ -85,6 +86,8 @@ class TrainingConfig:
     metrics: tuple[str, ...]
     retrieval_k: tuple[int, ...]
     grad_clip_norm: float = 1.0
+    lr_schedule: str = "constant"  # constant | cosine (both after warmup)
+    warmup_ratio: float = 0.0  # share of optimizer steps spent ramping the lr up linearly
 
 
 @dataclass(frozen=True)
@@ -302,6 +305,10 @@ def load_config(
         "Model dimensions must be positive integers",
     )
     _require(_number(m.dropout) and m.dropout < 1, "dropout must be in [0, 1)")
+    _require(
+        _number(m.embedding_init_std) and m.embedding_init_std > 0,
+        "embedding_init_std must be positive",
+    )
     if m.encoder == "transformer":
         _require(
             _integer(m.num_heads)
@@ -398,6 +405,8 @@ def load_config(
     _require(_number(p.disjoint_prob) and p.disjoint_prob <= 1, "disjoint_prob must be in [0, 1]")
     _require(_integer(p.shuffle_window, 0), "shuffle_window must be a non-negative integer")
     _require(_number(t.grad_clip_norm) and t.grad_clip_norm > 0, "grad_clip_norm must be positive")
+    _require(t.lr_schedule in ("constant", "cosine"), "lr_schedule must be constant or cosine")
+    _require(_number(t.warmup_ratio) and t.warmup_ratio < 1, "warmup_ratio must be in [0, 1)")
     _require(t.loss == "cross_entropy", "Only the planned cross_entropy loss is supported")
     _require(
         t.metrics == ("accuracy", "macro_f1", "micro_f1", "hierarchical_consistency"),

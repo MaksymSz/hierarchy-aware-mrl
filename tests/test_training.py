@@ -316,3 +316,31 @@ def test_classifier_builds_and_runs_for_each_encoder(model_file: str) -> None:
     batch = _batch()
     logits = model(batch["token_ids"], batch["attention_mask"])
     assert set(logits) == set(cfg.experiment.active_dimensions)
+
+
+def test_trainer_applies_warmup_cosine_schedule(tmp_path: Path) -> None:
+    import csv
+
+    _write_cache(tmp_path)
+    cfg = load_config(tmp_path, "baseline")
+    cfg = dataclasses.replace(
+        cfg,
+        model=dataclasses.replace(cfg.model, token_embedding_dim=16),
+        training=dataclasses.replace(
+            cfg.training,
+            epochs=4,
+            batch_size=4,
+            num_workers=0,
+            device="cpu",
+            lr_schedule="cosine",
+            warmup_ratio=0.1,
+        ),
+    )
+    best = Trainer(cfg).fit(tmp_path)
+    rows = list(csv.DictReader((best.parents[1] / "logs" / "csv" / "metrics.csv").open()))
+    lrs = [float(r["lr-AdamW/pg1"]) for r in rows if r.get("lr-AdamW/pg1")]
+    base = cfg.training.learning_rate
+    assert len(lrs) >= 4
+    assert lrs[0] < base  # still warming up
+    assert max(lrs) > 0.8 * base  # logged sparsely, so only near the peak is observable
+    assert lrs[-1] < 0.2 * base  # decayed by the end

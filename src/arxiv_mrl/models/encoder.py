@@ -28,6 +28,10 @@ class BiGRUAttentionEncoder(Encoder):
         self.embedding = nn.Embedding(
             vocab_size, config.token_embedding_dim, padding_idx=padding_idx
         )
+        if config.embedding_init_std != 1.0:  # 1.0 keeps torch's default init (and RNG stream)
+            nn.init.normal_(self.embedding.weight, std=config.embedding_init_std)
+            with torch.no_grad():
+                self.embedding.weight[padding_idx].zero_()
         self.embedding_dropout = nn.Dropout(config.dropout)
         self.gru = nn.GRU(
             config.token_embedding_dim,

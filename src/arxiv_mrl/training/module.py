@@ -24,6 +24,7 @@ from arxiv_mrl.models.classification_heads import ClassificationHeads
 from arxiv_mrl.models.encoder import build_encoder
 from arxiv_mrl.models.mrl import PaperClassifier
 from arxiv_mrl.training.losses import ClassificationLoss
+from arxiv_mrl.training.schedule import lr_multiplier
 from arxiv_mrl.utils.config import ProjectConfig
 from arxiv_mrl.utils.reproducibility import capture_rng_state, restore_rng_state
 
@@ -190,7 +191,7 @@ class PaperLightningModule(pl.LightningModule):
                     lg.run_id, figure, f"confusion_matrix/epoch{self.current_epoch}.png"
                 )
 
-    def configure_optimizers(self) -> torch.optim.Optimizer:
+    def configure_optimizers(self) -> Any:
         t = self.config.training
         groups = [
             {
@@ -199,7 +200,17 @@ class PaperLightningModule(pl.LightningModule):
             },
             {"params": list(self.model.heads.parameters()), "lr": t.learning_rate},
         ]
-        return torch.optim.AdamW(groups, weight_decay=t.weight_decay)
+        optimizer = torch.optim.AdamW(groups, weight_decay=t.weight_decay)
+        if t.lr_schedule == "constant" and t.warmup_ratio == 0.0:
+            return optimizer
+        total = int(self.trainer.estimated_stepping_batches)
+        scheduler = torch.optim.lr_scheduler.LambdaLR(
+            optimizer, lambda step: lr_multiplier(step, total, t.warmup_ratio, t.lr_schedule)
+        )
+        return {
+            "optimizer": optimizer,
+            "lr_scheduler": {"scheduler": scheduler, "interval": "step"},
+        }
 
     def on_save_checkpoint(self, checkpoint: dict[str, Any]) -> None:
         checkpoint[CHECKPOINT_KEY] = {
