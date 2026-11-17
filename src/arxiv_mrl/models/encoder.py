@@ -9,7 +9,7 @@ from arxiv_mrl.utils.config import ModelConfig
 
 
 class Encoder(nn.Module):
-    """Shared contract: (token_ids [B,T], attention_mask [B,T]) -> unnormalized [B,embedding_dim]."""
+    """Contract: (token_ids [B,T], attention_mask [B,T]) -> unnormalized [B,embedding_dim]."""
 
     def __init__(self, config: ModelConfig, vocab_size: int, padding_idx: int = 0) -> None:
         super().__init__()
@@ -117,7 +117,8 @@ class _SelfAttention(nn.Module):
             attn_mask=key_mask[:, None, None, :],
             dropout_p=self.dropout if self.training else 0.0,
         )
-        return self.out(attended.transpose(1, 2).reshape(batch, length, dim))
+        out: Tensor = self.out(attended.transpose(1, 2).reshape(batch, length, dim))
+        return out
 
 
 class _SwiGLU(nn.Module):
@@ -129,7 +130,8 @@ class _SwiGLU(nn.Module):
 
     def forward(self, x: Tensor) -> Tensor:
         gate, up = self.gate_up(x).chunk(2, dim=-1)
-        return self.down(F.silu(gate) * up)
+        out: Tensor = self.down(F.silu(gate) * up)
+        return out
 
 
 class _Block(nn.Module):
@@ -144,7 +146,8 @@ class _Block(nn.Module):
 
     def forward(self, x: Tensor, key_mask: Tensor) -> Tensor:
         x = x + self.dropout(self.attn(self.attn_norm(x), key_mask))
-        return x + self.dropout(self.mlp(self.mlp_norm(x)))
+        out: Tensor = x + self.dropout(self.mlp(self.mlp_norm(x)))
+        return out
 
 
 class _AttentionPooling(nn.Module):
@@ -194,6 +197,7 @@ class TransformerEncoder(Encoder):
                 if isinstance(module, nn.Linear | nn.Embedding):
                     nn.init.trunc_normal_(module.weight, std=0.02, a=-0.04, b=0.04)
             for block in self.blocks:
+                assert isinstance(block, _Block)
                 block.attn.out.weight.mul_(depth_scale)
                 block.mlp.down.weight.mul_(depth_scale)
             self.embedding.weight[self.padding_idx].zero_()

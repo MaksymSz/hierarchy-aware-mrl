@@ -309,9 +309,7 @@ def test_classifier_builds_and_runs_for_each_encoder(model_file: str) -> None:
     cfg = load_config(REPO_ROOT, "hierarchy_mrl", model=model_file)
     cfg = dataclasses.replace(
         cfg,
-        model=dataclasses.replace(
-            cfg.model, hidden_dim=32, token_embedding_dim=16, dropout=0.0
-        ),
+        model=dataclasses.replace(cfg.model, hidden_dim=32, token_embedding_dim=16, dropout=0.0),
     )
     counts = {level: len(LABEL_MAPS[level]) for level in cfg.experiment.head_levels}
     model = build_classifier(cfg, VOCAB_SIZE, counts)

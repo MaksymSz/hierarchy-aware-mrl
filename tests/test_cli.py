@@ -49,3 +49,18 @@ def test_cli_eda(tmp_path: Path) -> None:
     reports = list((tmp_path / "outputs" / "reports").glob("*/eda/index.md"))
     assert len(reports) == 1
     assert reports[0].exists()
+
+
+def test_cli_validates_transformer_model_config(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    shutil.copytree(ROOT / "configs", tmp_path / "configs")
+    argv = ["train", "--root", str(tmp_path), "--validate-only", "--model", "model_transformer"]
+    assert main(argv) == 0
+    assert "validated" in capsys.readouterr().out.lower()
+
+
+def test_cli_rejects_unknown_model_config(tmp_path: Path) -> None:
+    shutil.copytree(ROOT / "configs", tmp_path / "configs")
+    with pytest.raises(SystemExit):
+        main(["train", "--root", str(tmp_path), "--validate-only", "--model", "nope"])

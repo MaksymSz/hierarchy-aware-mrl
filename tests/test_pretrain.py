@@ -297,15 +297,19 @@ def test_pretrain_then_finetune_with_transformer_encoder(tmp_path: Path) -> None
     tcfg = load_config(REPO_ROOT, "mrl", model="model_transformer")
     cfg = dataclasses.replace(
         base,
-        model=dataclasses.replace(
-            tcfg.model, hidden_dim=32, token_embedding_dim=16, num_layers=2
-        ),
+        model=dataclasses.replace(tcfg.model, hidden_dim=32, token_embedding_dim=16, num_layers=2),
     )
     best_pre = Pretrainer(cfg).fit(tmp_path)
     best_ft = Trainer(cfg).fit(tmp_path, init_from=best_pre)
     assert best_pre.is_file() and best_ft.is_file()
     state = load_pretrained_encoder_state(
-        best_pre, cfg, {w: i for i, w in enumerate(
-            torch.load(best_pre, weights_only=False)["arxiv_mrl"]["vocabulary"])}
+        best_pre,
+        cfg,
+        {
+            w: i
+            for i, w in enumerate(
+                torch.load(best_pre, weights_only=False)["arxiv_mrl"]["vocabulary"]
+            )
+        },
     )
     assert any(name.startswith("blocks.") for name in state)

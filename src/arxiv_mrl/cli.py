@@ -74,6 +74,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument("--experiment", default="baseline", help="Name in configs/experiments/")
     parser.add_argument(
+        "--model", default="model", help="Model config name in configs/ (e.g. model_transformer)"
+    )
+    parser.add_argument(
         "--validate-only", action="store_true", help="Validate config; no stage work"
     )
     parser.add_argument(
@@ -191,7 +194,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     root = args.root.resolve()
     try:
-        config = load_config(root, args.experiment)
+        config = load_config(root, args.experiment, args.model)
     except (ValueError, OSError, yaml.YAMLError) as exc:
         parser.error(str(exc))
 
