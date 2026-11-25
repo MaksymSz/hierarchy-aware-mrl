@@ -8,6 +8,7 @@ from typing import Any
 
 import torch
 
+from arxiv_mrl.data.fingerprint import fingerprint
 from arxiv_mrl.embeddings.registry import build_embedder
 from arxiv_mrl.evaluation.corpus import LEVELS, collect_labels, load_split_texts
 from arxiv_mrl.evaluation.extraction import (
@@ -257,5 +258,9 @@ def evaluate(
         )
         if ckpt_path is not None and plot_files:
             shutil.copytree(standard.parent / "plots", primary.parent / "plots", dirs_exist_ok=True)
-    log_to_mlflow(results, standard, root, config, plot_files)
+    paths = data.paths
+    dataset_fp = fingerprint(
+        [paths.manifest, paths.vocabulary, paths.label_maps, paths.taxonomy], config.data
+    )
+    log_to_mlflow(results, standard, root, config, plot_files, provenance={"dataset_fingerprint": dataset_fp, **provenance})
     return primary

@@ -144,7 +144,7 @@ class ArxivDataModule(pl.LightningDataModule):
         validate_dataset_paths(self.paths)
         self.vocabulary = load_vocabulary(self.paths.vocabulary)
         self.label_maps = json.loads(self.paths.label_maps.read_text(encoding="utf-8"))
-        self.taxonomy = Taxonomy.from_json(self.paths.taxonomy)
+        self.taxonomy = Taxonomy.from_json(self.paths.taxonomy).with_synthetic_other()
         levels = self.config.experiment.head_levels
         for level in levels:
             if not self.label_maps.get(level):

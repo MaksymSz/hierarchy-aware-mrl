@@ -1,5 +1,6 @@
-"""Flattening metrics for MLflow and logging an evaluation run."""
+"""Flattening metrics for MLflow, run metadata and logging evaluation and data runs."""
 
+import shutil
 from pathlib import Path
 
 import pytest
@@ -59,3 +60,76 @@ def test_log_to_mlflow_skips_when_not_installed(
     monkeypatch.setattr("arxiv_mrl.evaluation.tracking.importlib.util.find_spec", lambda name: None)
     cfg = load_config(REPO_ROOT, "baseline")
     assert log_to_mlflow(RESULTS, tmp_path / "metrics.json", tmp_path, cfg) is False
+
+
+def test_param_batches_cap_length_and_count() -> None:
+    from arxiv_mrl.utils.tracking import param_batches
+
+    batches = list(param_batches({f"k{i}": "x" * 600 for i in range(150)} | {"none": None}))
+    assert [len(b) for b in batches] == [100, 50]
+    assert all(len(v) == 500 for b in batches for v in b.values())
+
+
+def test_flatten_params_nested_and_sequences() -> None:
+    from arxiv_mrl.utils.tracking import flatten_params
+
+    assert flatten_params({"a": {"b": (1, 2), "c": 3}, "d": "x"}) == {
+        "a.b": "(1, 2)",
+        "a.c": 3,
+        "d": "x",
+    }
+
+
+def test_provenance_tags_keep_dataset_identity_and_flag_foreign_commit(tmp_path: Path) -> None:
+    from arxiv_mrl.utils.tracking import provenance_tags
+
+    tags = provenance_tags(
+        tmp_path, {"dataset_fingerprint": "abc", "git_sha": "old", "split_sizes": {"train": 1}}
+    )
+    assert tags["dataset_fingerprint"] == "abc"
+    assert "split_sizes" not in tags
+    assert tags["train_git_sha"] == "old"  # tmp_path is not a git repo: no current sha
+
+
+def test_log_to_mlflow_adds_params_provenance_and_configs(tmp_path: Path) -> None:
+    mlflow = pytest.importorskip("mlflow")
+    shutil.copytree(REPO_ROOT / "configs", tmp_path / "configs")
+    cfg = load_config(tmp_path, "baseline")
+    artifact = tmp_path / "metrics.json"
+    artifact.write_text("{}", encoding="utf-8")
+
+    log_to_mlflow(RESULTS, artifact, tmp_path, cfg, provenance={"dataset_fingerprint": "abc"})
+
+    client = mlflow.MlflowClient(tracking_uri=(tmp_path / "outputs" / "mlruns").resolve().as_uri())
+    run = client.search_runs([client.get_experiment_by_name("arxiv-mrl").experiment_id])[0]
+    assert run.data.params["training.batch_size"] == str(cfg.training.batch_size)
+    assert run.data.tags["dataset_fingerprint"] == "abc"
+    assert run.data.tags["experiment"] == "baseline"
+    configs = {a.path for a in client.list_artifacts(run.info.run_id, "configs")}
+    assert {"configs/training.yaml", "configs/baseline.yaml"} <= configs
+
+
+def test_log_data_run_records_row_counts_and_sizes(tmp_path: Path) -> None:
+    mlflow = pytest.importorskip("mlflow")
+    from arxiv_mrl.utils.tracking import log_data_run
+
+    shutil.copytree(REPO_ROOT / "configs", tmp_path / "configs")
+    cfg = load_config(tmp_path, "baseline")
+    interim, processed = tmp_path / cfg.data.interim_dir, tmp_path / cfg.data.processed_dir
+    (interim / "dedup").mkdir(parents=True)
+    (processed / "split").mkdir(parents=True)
+    (interim / "dedup" / "meta.json").write_text('{"input_rows": 10, "output_rows": 8}')
+    (processed / "split" / "meta.json").write_text('{"row_counts": {"train": 6, "test": 2}}')
+    (processed / "vocabulary.txt").write_text("a\nb\nc\n")
+    (processed / "label_maps.json").write_text('{"category": {"x": 0, "y": 1}}')
+
+    assert log_data_run(tmp_path, cfg) is True
+
+    client = mlflow.MlflowClient(tracking_uri=(tmp_path / "outputs" / "mlruns").resolve().as_uri())
+    run = client.search_runs([client.get_experiment_by_name("arxiv-mrl").experiment_id])[0]
+    assert run.data.tags["stage"] == "data"
+    assert run.data.metrics["rows/dedup_in"] == 10
+    assert run.data.metrics["rows/dedup_out"] == 8
+    assert run.data.metrics["rows/split_train"] == 6
+    assert run.data.metrics["vocab/size"] == 3
+    assert run.data.metrics["labels/category"] == 2

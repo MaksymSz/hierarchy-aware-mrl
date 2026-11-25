@@ -1,4 +1,4 @@
-"""``arxiv-mrl bench <action>``: plan, embed, run-cells, aggregate, significance, report, all."""
+"""``arxiv-mrl bench <action>``: plan, embed, run-cells, metrics, aggregate, significance, report, all."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-ACTIONS = ("plan", "embed", "run-cells", "aggregate", "significance", "report", "all")
+ACTIONS = ("plan", "embed", "run-cells", "metrics", "aggregate", "significance", "report", "all")
 FAMILIES = ("all", "baselines", "encoders")
 
 
@@ -89,6 +89,22 @@ def _run_cells(
     return 1 if summary.failed or nothing_ran else 0
 
 
+def _metrics(cfg: BenchmarkConfig, project: ProjectConfig, root: Path) -> int:
+    from arxiv_mrl.benchmark.custom_metrics import compute_custom_metrics
+
+    run_dir = cfg.run_dir(root)
+    tables = compute_custom_metrics(
+        cfg,
+        run_dir=run_dir,
+        processed_dir=root / project.data.processed_dir,
+        taxonomy_file=root / project.data.taxonomy_file,
+    )
+    for name in tables:
+        print(f"{name}: {run_dir / f'{name}.csv'}")
+    print(f"custom_metrics: {run_dir / 'custom_metrics.md'}")
+    return 0
+
+
 def _aggregate(cfg: BenchmarkConfig, root: Path) -> int:
     from arxiv_mrl.benchmark.aggregate import aggregate
 
@@ -142,6 +158,8 @@ def bench_main(
         return _embed(cfg, project, root, family, force, strict)
     if action == "run-cells":
         return _run_cells(cfg, project, root, shard, cell_ids, fail_fast, tuning)
+    if action == "metrics":
+        return _metrics(cfg, project, root)
     if action == "aggregate":
         return _aggregate(cfg, root)
     if action == "significance":
@@ -151,6 +169,7 @@ def bench_main(
     for step in (
         lambda: _embed(cfg, project, root, "all", force, strict),
         lambda: _run_cells(cfg, project, root, shard, cell_ids, fail_fast, tuning),
+        lambda: _metrics(cfg, project, root),
         lambda: _aggregate(cfg, root),
         lambda: _significance(cfg, root),
         lambda: _report(cfg, root),

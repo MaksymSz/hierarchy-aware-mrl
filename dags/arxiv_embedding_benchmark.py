@@ -25,6 +25,19 @@ ROOT = Path(__file__).resolve().parents[1]
 
 encoder_checkpoints = Asset("arxiv://encoder_checkpoints")
 
+import os as _os
+
+# macOS / Apple-Accelerate safety: prevent BLAS fork-safety crashes in
+# subprocesses spawned by sklearn's joblib/loky backend.
+_SAFE_ENV = {
+    **_os.environ,                                   # inherit PATH, HOME, etc. from Airflow
+    "OBJC_DISABLE_INITIALIZE_FORK_SAFETY": "YES",    # prevent Accelerate ObjC fork crash
+    "OMP_NUM_THREADS": "1",                          # OpenMP: 1 thread per worker
+    "MKL_NUM_THREADS": "1",                          # Intel MKL
+    "OPENBLAS_NUM_THREADS": "1",                     # OpenBLAS
+    "VIRTUAL_ENV": "",                               # clear Airflow's venv so uv picks .venv
+}
+
 with DAG(
     dag_id="arxiv_embedding_benchmark",
     description="Inference and downstream classifier grid benchmark",
@@ -51,6 +64,7 @@ with DAG(
     t_plan = BashOperator(
         task_id="plan_grid",
         bash_command='uv run --locked arxiv-mrl bench plan --config "{{ params.config }}"',
+        env=_SAFE_ENV,
         cwd=str(ROOT),
         doc_md="Resolves the benchmark grid (embedders, dimensions, classifiers, and seeds).",
     )
@@ -66,6 +80,7 @@ with DAG(
                 "uv run --locked arxiv-mrl bench embed --family baselines "
                 '--config "{{ params.config }}"'
             ),
+            env=_SAFE_ENV,
             cwd=str(ROOT),
             doc_md="Compute TF-IDF, SVD, and Word2Vec baseline embeddings.",
         )
@@ -75,6 +90,7 @@ with DAG(
                 "uv run --locked arxiv-mrl bench embed --family encoders "
                 '--config "{{ params.config }}"'
             ),
+            env=_SAFE_ENV,
             cwd=str(ROOT),
             doc_md="Extract embeddings from trained neural encoders across nested dimensions.",
         )
@@ -85,6 +101,7 @@ with DAG(
             'uv run --locked arxiv-mrl bench run-cells --config "{{ params.config }}" '
             "{% if params.tuning != 'config' %}--tuning {{ params.tuning }}{% endif %}"
         ),
+        env=_SAFE_ENV,
         cwd=str(ROOT),
         doc_md="Fits downstream classifiers and evaluates on validation/test splits.",
     )
@@ -92,6 +109,7 @@ with DAG(
     t_metrics = BashOperator(
         task_id="compute_custom_metrics",
         bash_command='uv run --locked arxiv-mrl bench metrics --config "{{ params.config }}"',
+        env=_SAFE_ENV,
         cwd=str(ROOT),
         doc_md=(
             "Computes the research-question metrics (TWA, CLA, retention/AURC, HACE, TAS, CDI) "
@@ -102,6 +120,7 @@ with DAG(
     t_aggregate = BashOperator(
         task_id="aggregate_results",
         bash_command='uv run --locked arxiv-mrl bench aggregate --config "{{ params.config }}"',
+        env=_SAFE_ENV,
         cwd=str(ROOT),
         doc_md="Aggregates cell metrics into results.parquet and MLflow tracking.",
     )
@@ -109,6 +128,7 @@ with DAG(
     t_significance = BashOperator(
         task_id="statistical_significance",
         bash_command='uv run --locked arxiv-mrl bench significance --config "{{ params.config }}"',
+        env=_SAFE_ENV,
         cwd=str(ROOT),
         doc_md="Executes Friedman test and Nemenyi post-hoc pairwise critical difference.",
     )
@@ -116,6 +136,7 @@ with DAG(
     t_report = BashOperator(
         task_id="generate_report",
         bash_command='uv run --locked arxiv-mrl bench report --config "{{ params.config }}"',
+        env=_SAFE_ENV,
         cwd=str(ROOT),
         doc_md="Generates comparison markdown tables and visualization charts.",
     )

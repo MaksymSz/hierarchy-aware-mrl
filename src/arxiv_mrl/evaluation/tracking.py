@@ -3,11 +3,12 @@
 import importlib.util
 import logging
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 from arxiv_mrl.utils.config import ProjectConfig
+from arxiv_mrl.utils.tracking import log_run_metadata, tracking_uri
 
 logger = logging.getLogger(__name__)
 
@@ -41,16 +42,19 @@ def log_to_mlflow(
     root: Path,
     config: ProjectConfig,
     plots: Sequence[Path] = (),
+    provenance: Mapping[str, Any] | None = None,
 ) -> bool:
-    """Log test metrics (one ``mlflow.log_metrics`` call), metrics.json and any plot files."""
+    """Log test metrics (one ``mlflow.log_metrics`` call), metrics.json, plots and run metadata.
+
+    ``provenance`` (defaults to ``results["provenance"]``) supplies the dataset/taxonomy tags.
+    """
     if importlib.util.find_spec("mlflow") is None:
         logger.info("MLflow not installed; skipping tracking (`uv sync --group tracking`)")
         return False
     import mlflow
 
-    tracking_uri = (root / config.training.output_dir / "mlruns").resolve().as_uri()
     previous = mlflow.get_tracking_uri()
-    mlflow.set_tracking_uri(tracking_uri)
+    mlflow.set_tracking_uri(tracking_uri(root, config))
     try:
         mlflow.set_experiment(config.evaluation.mlflow_experiment)
         with mlflow.start_run(run_name=f"eval-{results['model']}"):
@@ -65,6 +69,7 @@ def log_to_mlflow(
             metrics["test/latency_us_per_paper"] = float(results["latency_us_per_paper"])
             mlflow.log_metrics(metrics)
             mlflow.log_artifact(str(artifact))
+            log_run_metadata(root, config, provenance or results.get("provenance", {}))
             for plot in plots:
                 mlflow.log_artifact(str(plot), artifact_path="plots")
     finally:

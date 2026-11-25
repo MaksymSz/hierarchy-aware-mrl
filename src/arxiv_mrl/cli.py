@@ -23,6 +23,7 @@ from arxiv_mrl.training.pretrain import Pretrainer, find_latest_pretrain_checkpo
 from arxiv_mrl.training.trainer import Trainer
 from arxiv_mrl.utils.config import load_config
 from arxiv_mrl.utils.logging import configure_logging
+from arxiv_mrl.utils.tracking import log_data_run
 
 
 def _load_records(path: Path) -> list[dict[str, Any]]:
@@ -228,6 +229,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         merge_manifests(data_config, root, domains)
     elif cmd == "preprocess":
         preprocess(data_config, root, step=args.step)
+        if args.step == "all":
+            log_data_run(root, config)
     elif cmd == "validate-data":
         tax_path = root / data_config.taxonomy_file
         tax_cats: set[str] | None = None

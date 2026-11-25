@@ -304,7 +304,7 @@ def build_tensor_cache(
     df: pd.DataFrame = pd.read_pickle(manifest_pkl)
     vocabulary = load_vocabulary(vocab_file)
     label_maps: dict[str, dict[str, int]] = json.loads(label_maps_file.read_text(encoding="utf-8"))
-    taxonomy = Taxonomy.from_json(taxonomy_file)
+    taxonomy = Taxonomy.from_json(taxonomy_file).with_synthetic_other()
 
     # 1. Fit POS vocabulary from train split if not already present
     train_df = df[df["split"] == "train"]

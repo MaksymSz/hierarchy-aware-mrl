@@ -147,7 +147,7 @@ def preprocess(
         df = _ensure_split()
         if not taxonomy_path.exists():
             raise FileNotFoundError(f"Taxonomy artifact missing at {taxonomy_path}")
-        tax = Taxonomy.from_json(taxonomy_path)
+        tax = Taxonomy.from_json(taxonomy_path).with_synthetic_other()
         fit_label_maps(df, tax, label_maps_path)
         return label_maps_path
 
@@ -179,7 +179,7 @@ def preprocess(
         if not label_maps_path.exists():
             if not taxonomy_path.exists():
                 raise FileNotFoundError(f"Taxonomy artifact missing at {taxonomy_path}")
-            tax = Taxonomy.from_json(taxonomy_path)
+            tax = Taxonomy.from_json(taxonomy_path).with_synthetic_other()
             fit_label_maps(df, tax, label_maps_path)
         build_tensor_cache(config, root)
         return processed_dir / "tensors"
@@ -191,7 +191,7 @@ def preprocess(
 
         if not taxonomy_path.exists():
             raise FileNotFoundError(f"Taxonomy artifact missing at {taxonomy_path}")
-        tax = Taxonomy.from_json(taxonomy_path)
+        tax = Taxonomy.from_json(taxonomy_path).with_synthetic_other()
         fit_label_maps(df, tax, label_maps_path)
 
         pre_cfg = _load_preprocessing_config(root)
