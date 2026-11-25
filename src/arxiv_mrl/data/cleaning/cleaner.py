@@ -100,66 +100,89 @@ class Cleaner:
         return result
 
 
-    # Public API
+    def _transform_fields(
+        self,
+        records: list[dict[str, Any]],
+        fn: Any,
+        prefix: str,
+        **kwargs: Any,
+    ) -> list[dict[str, Any]]:
+        """Apply a text transformer to both ``title`` and ``abstract``."""
+        for fld in ("title", "abstract"):
+            records = self._apply_transformer(records, fld, fn, f"{prefix}_{fld}", **kwargs)
+        return records
+
+    def clean_html_unescape(self, records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Unescape HTML entities in titles and abstracts."""
+        return self._transform_fields(records, unescape_html, "unescape_html")
+
+    def clean_unicode(self, records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Normalize Unicode characters in titles and abstracts."""
+        return self._transform_fields(records, normalize_unicode, "normalize_unicode")
+
+    def clean_latex(self, records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Normalize or strip LaTeX markup according to ``config.latex``."""
+        if self.config.latex == "keep":
+            return records
+        return self._transform_fields(
+            records, handle_latex, "handle_latex", mode=self.config.latex
+        )
+
+    def clean_entities(self, records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Replace URLs, e-mails, arXiv IDs, and DOIs (excluding standalone numbers)."""
+        return self._transform_fields(
+            records,
+            replace_entities,
+            "replace_entities",
+            replace_cfg=self.config.replace,
+            replace_numbers=False,
+        )
+
+    def filter_empty_titles(self, records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Drop records with an empty title."""
+        return self._apply_filter(records, filter_empty_title, "empty_title")
+
+    def filter_withdrawn_papers(self, records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Drop withdrawn papers when ``config.drop_withdrawn`` is enabled."""
+        if not self.config.drop_withdrawn:
+            return records
+        return self._apply_filter(records, filter_withdrawn, "withdrawn")
+
+    def filter_by_abstract_length(self, records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Drop records whose abstract length falls outside configured token bounds."""
+        return self._apply_filter(
+            records,
+            filter_abstract_length,
+            "abstract_length",
+            min_tokens=self.config.min_abstract_tokens,
+            max_tokens=self.config.max_abstract_tokens,
+        )
+
+    def filter_non_english(self, records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Drop non-English records when ``config.english_only`` is enabled."""
+        if not self.config.english_only:
+            return records
+
+        return self._apply_filter(
+            records,
+            filter_english,
+            "non_english",
+            threshold=self.config.english_stopword_threshold,
+        )
 
     def run(self, records: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Apply all cleaning rules in sequence and return cleaned records."""
         self._funnel = []
         self._n_in = len(records)
-        cfg = self.config
 
-        # 1. HTML entity unescape (title + abstract)
-        for fld in ("title", "abstract"):
-            records = self._apply_transformer(
-                records, fld, unescape_html, f"unescape_html_{fld}"
-            )
-
-        # 2. Unicode normalization
-        for fld in ("title", "abstract"):
-            records = self._apply_transformer(
-                records, fld, normalize_unicode, f"normalize_unicode_{fld}"
-            )
-
-        # 3. LaTeX handling
-        if cfg.latex != "keep":
-            for fld in ("title", "abstract"):
-                records = self._apply_transformer(
-                    records, fld, handle_latex, f"handle_latex_{fld}",
-                    mode=cfg.latex
-                )
-
-        # 4. Entity replacement (URLs, e-mails, arXiv IDs, DOIs; no numbers yet)
-        for fld in ("title", "abstract"):
-            records = self._apply_transformer(
-                records, fld, replace_entities, f"replace_entities_{fld}",
-                replace_cfg=cfg.replace, replace_numbers=False
-            )
-
-        # Filters
-        # 5. Empty title
-        records = self._apply_filter(records, filter_empty_title, "empty_title")
-
-        # 6. Withdrawn papers
-        if cfg.drop_withdrawn:
-            records = self._apply_filter(records, filter_withdrawn, "withdrawn")
-
-        # 7. Abstract length
-        records = self._apply_filter(
-            records,
-            filter_abstract_length,
-            "abstract_length",
-            min_tokens=cfg.min_abstract_tokens,
-            max_tokens=cfg.max_abstract_tokens,
-        )
-
-        # 8. English filter
-        if cfg.english_only:
-            records = self._apply_filter(
-                records,
-                filter_english,
-                "non_english",
-                threshold=cfg.english_stopword_threshold,
-            )
+        records = self.clean_html_unescape(records)
+        records = self.clean_unicode(records)
+        records = self.clean_latex(records)
+        records = self.clean_entities(records)
+        records = self.filter_empty_titles(records)
+        records = self.filter_withdrawn_papers(records)
+        records = self.filter_by_abstract_length(records)
+        records = self.filter_non_english(records)
 
         n_out = len(records)
         total_removed = self._n_in - n_out
