@@ -146,12 +146,13 @@ def bench_main(
     tuning: str | None = None,
     force: bool = False,
     strict: bool = False,
+    run_root: str | None = None,
 ) -> int:
     if action not in ACTIONS:
         raise ValueError(f"Unknown bench action {action!r}; choose from {ACTIONS}")
     if family not in FAMILIES:
         raise ValueError(f"--family must be one of {FAMILIES}")
-    cfg = load_benchmark_config(root, config_path)
+    cfg = load_benchmark_config(root, config_path, run_root)
     if action == "plan":
         return _plan(cfg, root)
     if action == "embed":

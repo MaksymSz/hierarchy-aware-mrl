@@ -13,13 +13,36 @@ one run gives a single status page for the whole experiment.
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from pathlib import Path
 
+import yaml
 from airflow.providers.standard.operators.python import ShortCircuitOperator
 from airflow.providers.standard.operators.trigger_dagrun import TriggerDagRunOperator
 from airflow.sdk import DAG, Param
 
 STAGES = ("data", "training", "benchmark")
 POKE_SECONDS = 120
+EXPERIMENTS = ("baseline", "mrl", "hierarchical", "hierarchy_mrl")
+ROOT = Path(__file__).resolve().parents[1]
+_FALLBACK_DOMAINS = ["cs", "math", "physics", "stat", "eess", "q-bio", "q-fin", "econ"]
+
+
+def _default_domains() -> list[str]:
+    """Domain keys from ``configs/data.yaml``, the same default the data pipeline offers."""
+    try:
+        with (ROOT / "configs" / "data.yaml").open(encoding="utf-8") as fh:
+            return list(yaml.safe_load(fh).get("domains", [])) or _FALLBACK_DOMAINS
+    except Exception:  # noqa: BLE001
+        return _FALLBACK_DOMAINS
+
+
+DEFAULT_DOMAINS = _default_domains()
+
+
+def _available_experiments() -> list[str]:
+    """Experiment names with a ``configs/experiments/<name>.yaml`` file."""
+    found = sorted(p.stem for p in (ROOT / "configs" / "experiments").glob("*.yaml"))
+    return found or list(EXPERIMENTS)
 
 
 def _stage_enabled(stage: str, params: dict[str, object]) -> bool:
@@ -60,23 +83,34 @@ with DAG(
     max_active_runs=1,
     render_template_as_native_obj=True,
     params={
+        "run_id": Param(
+            "",
+            type="string",
+            description="Results folder outputs/<run_id>/ (blank = this run's timestamp).",
+        ),
         "stages": Param(
             list(STAGES),
             type="array",
             items={"type": "string", "enum": list(STAGES)},
             description="Stages to run, in the fixed order data -> training -> benchmark.",
         ),
-        "experiment": Param(
-            "baseline",
-            type="string",
-            pattern="^[A-Za-z0-9][A-Za-z0-9_-]*$",
-            description="Experiment config used by the data pipeline.",
+        "experiments": Param(
+            list(EXPERIMENTS),
+            type="array",
+            items={"type": "string", "enum": _available_experiments()},
+            description="Experiments to train (configs/experiments/<name>.yaml).",
         ),
         "target_papers_per_domain": Param(
             0, type="integer", description="Papers per domain (0 = config default)."
         ),
         "domains": Param(
-            [], type=["array", "null"], description="Domain keys to harvest ([] = config default)."
+            DEFAULT_DOMAINS,
+            type=["array", "null"],
+            description=(
+                "List of arXiv domain keys to harvest in parallel. "
+                f"Available: {', '.join(DEFAULT_DOMAINS[:4])}, …. "
+                "Pass null or [] to use the default domain list from configs/data.yaml."
+            ),
         ),
         "benchmark_config": Param(
             "configs/benchmark.yaml", type="string", description="Benchmark grid configuration."
@@ -95,21 +129,29 @@ with DAG(
         "run_data_pipeline",
         "arxiv_data_pipeline",
         {
-            "experiment": "{{ params.experiment }}",
             "target_papers_per_domain": "{{ params.target_papers_per_domain }}",
             "domains": "{{ params.domains }}",
+            "run_id": "{{ params.run_id or ts_nodash }}",
             "emit_asset": False,
         },
     )
 
     gate_training = _gate("training")
-    run_training = _trigger("run_encoder_training", "arxiv_encoder_training", {"emit_asset": False})
+    run_training = _trigger(
+        "run_encoder_training",
+        "arxiv_encoder_training",
+        {"experiments": "{{ params.experiments }}", "emit_asset": False},
+    )
 
     gate_benchmark = _gate("benchmark")
     run_benchmark = _trigger(
         "run_embedding_benchmark",
         "arxiv_embedding_benchmark",
-        {"config": "{{ params.benchmark_config }}", "tuning": "{{ params.tuning }}"},
+        {
+            "config": "{{ params.benchmark_config }}",
+            "tuning": "{{ params.tuning }}",
+            "run_id": "{{ params.run_id or ts_nodash }}",
+        },
     )
 
     (gate_data >> run_data >> gate_training >> run_training >> gate_benchmark >> run_benchmark)

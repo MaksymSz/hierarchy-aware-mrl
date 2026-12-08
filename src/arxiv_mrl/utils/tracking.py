@@ -57,11 +57,12 @@ def provenance_tags(root: Path, provenance: Mapping[str, Any]) -> dict[str, str]
     return tags
 
 
-def config_files(root: Path, experiment: str) -> list[Path]:
+def config_files(root: Path, experiment: str | None) -> list[Path]:
     """Top-level YAML configs plus the chosen experiment's file, as used by ``load_config``."""
     configs = root / "configs"
     files = sorted(configs.glob("*.yaml"))
-    files.append(configs / "experiments" / f"{experiment}.yaml")
+    if experiment:
+        files.append(configs / "experiments" / f"{experiment}.yaml")
     return [f for f in files if f.is_file()]
 
 

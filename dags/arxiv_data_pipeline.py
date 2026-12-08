@@ -53,11 +53,10 @@ with DAG(
     max_active_runs=1,
     default_args={"retries": 2},
     params={
-        "experiment": Param(
-            "baseline",
+        "run_id": Param(
+            "",
             type="string",
-            pattern="^[A-Za-z0-9][A-Za-z0-9_-]*$",
-            description="Experiment config name (configs/experiments/<name>.yaml)",
+            description="Results folder outputs/<run_id>/ (blank = this run's timestamp).",
         ),
         "target_papers_per_domain": Param(
             0,
@@ -126,7 +125,6 @@ with DAG(
         task_id="ingest",
         bash_command=(
             "uv run --locked arxiv-mrl collect"
-            ' --experiment "{{ params.experiment }}"'
             ' --domain "$MRL_DOMAIN"'
             "{% if params.target_papers_per_domain and params.target_papers_per_domain != 0 %}"
             " --target-papers {{ params.target_papers_per_domain }}"
@@ -147,10 +145,9 @@ with DAG(
         bash_command=(
             "DOMAIN_LIST=\"{{ task_instance.xcom_pull(task_ids='resolve_domains')"
             " | join(' ') }}\"; "
-            'uv run --locked arxiv-mrl merge --experiment "$MRL_EXPERIMENT" --domains $DOMAIN_LIST'
+            'uv run --locked arxiv-mrl merge --domains $DOMAIN_LIST'
         ),
         cwd=str(ROOT),
-        env={"MRL_EXPERIMENT": "{{ params.experiment }}"},
         append_env=True,
         skip_on_exit_code=None,
         doc_md=(
@@ -162,10 +159,9 @@ with DAG(
     validate_raw = BashOperator(
         task_id="validate_raw",
         bash_command=(
-            'uv run --locked arxiv-mrl validate-data --stage raw --experiment "$MRL_EXPERIMENT"'
+            'uv run --locked arxiv-mrl validate-data --stage raw'
         ),
         cwd=str(ROOT),
-        env={"MRL_EXPERIMENT": "{{ params.experiment }}"},
         append_env=True,
         skip_on_exit_code=None,
         doc_md="Validate raw merged manifest: types, non-null, date format, category non-empty.",
@@ -179,10 +175,8 @@ with DAG(
         tooltip="Cleaning, deduplication, chronological split, views, vocab, labels, weights",
         prefix_group_id=False,
     ) as preprocess_group:
-        _prep_env = {"MRL_EXPERIMENT": "{{ params.experiment }}"}
         _prep_common: dict[str, object] = {
             "cwd": str(ROOT),
-            "env": _prep_env,
             "append_env": True,
             "skip_on_exit_code": None,
         }
@@ -190,7 +184,7 @@ with DAG(
         t_clean = BashOperator(
             task_id="clean_records",
             bash_command=(
-                'uv run --locked arxiv-mrl preprocess --experiment "$MRL_EXPERIMENT" --step clean'
+                'uv run --locked arxiv-mrl preprocess --step clean'
             ),
             doc_md="Clean LaTeX, HTML entities, placeholders, filter withdrawn and non-English.",
             **_prep_common,
@@ -198,7 +192,7 @@ with DAG(
         t_dedup = BashOperator(
             task_id="deduplicate",
             bash_command=(
-                'uv run --locked arxiv-mrl preprocess --experiment "$MRL_EXPERIMENT" --step dedup'
+                'uv run --locked arxiv-mrl preprocess --step dedup'
             ),
             doc_md="Two-pass deduplication: canonical ID then text hash.",
             **_prep_common,
@@ -206,7 +200,7 @@ with DAG(
         t_split = BashOperator(
             task_id="chronological_split",
             bash_command=(
-                'uv run --locked arxiv-mrl preprocess --experiment "$MRL_EXPERIMENT" --step split'
+                'uv run --locked arxiv-mrl preprocess --step split'
             ),
             doc_md="Chronological 80/10/10 split with date-tie handling.",
             **_prep_common,
@@ -214,7 +208,7 @@ with DAG(
         t_vocab = BashOperator(
             task_id="fit_vocabulary",
             bash_command=(
-                'uv run --locked arxiv-mrl preprocess --experiment "$MRL_EXPERIMENT" --step vocab'
+                'uv run --locked arxiv-mrl preprocess --step vocab'
             ),
             doc_md="Fit vocabulary on train split only.",
             **_prep_common,
@@ -222,7 +216,7 @@ with DAG(
         t_labels = BashOperator(
             task_id="fit_label_maps",
             bash_command=(
-                'uv run --locked arxiv-mrl preprocess --experiment "$MRL_EXPERIMENT" --step labels'
+                'uv run --locked arxiv-mrl preprocess --step labels'
             ),
             doc_md="Fit group/archive/category label maps on train split only.",
             **_prep_common,
@@ -230,7 +224,7 @@ with DAG(
         t_weights = BashOperator(
             task_id="compute_class_weights",
             bash_command=(
-                'uv run --locked arxiv-mrl preprocess --experiment "$MRL_EXPERIMENT" --step weights'
+                'uv run --locked arxiv-mrl preprocess --step weights'
             ),
             doc_md="Compute effective-number class weights (Cui et al. 2019) on train counts.",
             **_prep_common,
@@ -238,7 +232,7 @@ with DAG(
         t_views = BashOperator(
             task_id="build_views",
             bash_command=(
-                'uv run --locked arxiv-mrl preprocess --experiment "$MRL_EXPERIMENT" --step views'
+                'uv run --locked arxiv-mrl preprocess --step views'
             ),
             doc_md="Build multi-view token representations (raw, neural, sparse, etc.) as parquet.",
             **_prep_common,
@@ -246,7 +240,7 @@ with DAG(
         t_tensors = BashOperator(
             task_id="cache_tensors",
             bash_command=(
-                'uv run --locked arxiv-mrl preprocess --experiment "$MRL_EXPERIMENT" --step tensors'
+                'uv run --locked arxiv-mrl preprocess --step tensors'
             ),
             doc_md="Build per-example tensor cache from the processed manifest.",
             **_prep_common,
@@ -256,11 +250,9 @@ with DAG(
     validate_processed = BashOperator(
         task_id="validate_processed",
         bash_command=(
-            "uv run --locked arxiv-mrl validate-data --stage processed "
-            '--experiment "$MRL_EXPERIMENT"'
+            "uv run --locked arxiv-mrl validate-data --stage processed"
         ),
         cwd=str(ROOT),
-        env={"MRL_EXPERIMENT": "{{ params.experiment }}"},
         append_env=True,
         skip_on_exit_code=None,
         doc_md="Quality gate: Pandera schema, split ratios +/-2%, no leakage, taxonomy checks.",
@@ -268,12 +260,14 @@ with DAG(
 
     eda_report = BashOperator(
         task_id="generate_eda_report",
-        bash_command='uv run --locked arxiv-mrl eda --experiment "$MRL_EXPERIMENT"',
+        bash_command=(
+            "uv run --locked arxiv-mrl eda --run-id "
+            "\"{{ (dag_run.conf or {}).get('run_id') or params.run_id or ts_nodash }}\""
+        ),
         cwd=str(ROOT),
-        env={"MRL_EXPERIMENT": "{{ params.experiment }}"},
         append_env=True,
         skip_on_exit_code=None,
-        doc_md="Generate automated EDA report and 9 diagnostic figures under outputs/reports/.",
+        doc_md="Generate automated EDA report and 9 diagnostic figures under outputs/<run_id>/eda/.",
     )
 
     # Downstream: emit processed_dataset Asset for downstream DAGs

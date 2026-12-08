@@ -23,6 +23,10 @@ from airflow.sdk import DAG, Asset, Param, TaskGroup
 
 ROOT = Path(__file__).resolve().parents[1]
 
+RUN_ID_ARG = (
+    ' --run-id "{{ (dag_run.conf or {}).get(\'run_id\') or params.run_id or ts_nodash }}"'
+)
+
 encoder_checkpoints = Asset("arxiv://encoder_checkpoints")
 
 import os as _os
@@ -47,6 +51,11 @@ with DAG(
     max_active_runs=1,
     default_args={"retries": 1},
     params={
+        "run_id": Param(
+            "",
+            type="string",
+            description="Results folder outputs/<run_id>/ (blank = this run's timestamp).",
+        ),
         "config": Param(
             "configs/benchmark.yaml",
             type="string",
@@ -63,7 +72,7 @@ with DAG(
 ) as dag:
     t_plan = BashOperator(
         task_id="plan_grid",
-        bash_command='uv run --locked arxiv-mrl bench plan --config "{{ params.config }}"',
+        bash_command='uv run --locked arxiv-mrl bench plan --config "{{ params.config }}"' + RUN_ID_ARG,
         env=_SAFE_ENV,
         cwd=str(ROOT),
         doc_md="Resolves the benchmark grid (embedders, dimensions, classifiers, and seeds).",
@@ -78,7 +87,7 @@ with DAG(
             task_id="embed_baselines",
             bash_command=(
                 "uv run --locked arxiv-mrl bench embed --family baselines "
-                '--config "{{ params.config }}"'
+                '--config "{{ params.config }}"' + RUN_ID_ARG
             ),
             env=_SAFE_ENV,
             cwd=str(ROOT),
@@ -88,7 +97,7 @@ with DAG(
             task_id="embed_encoders",
             bash_command=(
                 "uv run --locked arxiv-mrl bench embed --family encoders "
-                '--config "{{ params.config }}"'
+                '--config "{{ params.config }}"' + RUN_ID_ARG
             ),
             env=_SAFE_ENV,
             cwd=str(ROOT),
@@ -100,6 +109,7 @@ with DAG(
         bash_command=(
             'uv run --locked arxiv-mrl bench run-cells --config "{{ params.config }}" '
             "{% if params.tuning != 'config' %}--tuning {{ params.tuning }}{% endif %}"
+            + RUN_ID_ARG
         ),
         env=_SAFE_ENV,
         cwd=str(ROOT),
@@ -108,7 +118,7 @@ with DAG(
 
     t_metrics = BashOperator(
         task_id="compute_custom_metrics",
-        bash_command='uv run --locked arxiv-mrl bench metrics --config "{{ params.config }}"',
+        bash_command='uv run --locked arxiv-mrl bench metrics --config "{{ params.config }}"' + RUN_ID_ARG,
         env=_SAFE_ENV,
         cwd=str(ROOT),
         doc_md=(
@@ -119,7 +129,7 @@ with DAG(
 
     t_aggregate = BashOperator(
         task_id="aggregate_results",
-        bash_command='uv run --locked arxiv-mrl bench aggregate --config "{{ params.config }}"',
+        bash_command='uv run --locked arxiv-mrl bench aggregate --config "{{ params.config }}"' + RUN_ID_ARG,
         env=_SAFE_ENV,
         cwd=str(ROOT),
         doc_md="Aggregates cell metrics into results.parquet and MLflow tracking.",
@@ -127,7 +137,7 @@ with DAG(
 
     t_significance = BashOperator(
         task_id="statistical_significance",
-        bash_command='uv run --locked arxiv-mrl bench significance --config "{{ params.config }}"',
+        bash_command='uv run --locked arxiv-mrl bench significance --config "{{ params.config }}"' + RUN_ID_ARG,
         env=_SAFE_ENV,
         cwd=str(ROOT),
         doc_md="Executes Friedman test and Nemenyi post-hoc pairwise critical difference.",
@@ -135,7 +145,7 @@ with DAG(
 
     t_report = BashOperator(
         task_id="generate_report",
-        bash_command='uv run --locked arxiv-mrl bench report --config "{{ params.config }}"',
+        bash_command='uv run --locked arxiv-mrl bench report --config "{{ params.config }}"' + RUN_ID_ARG,
         env=_SAFE_ENV,
         cwd=str(ROOT),
         doc_md="Generates comparison markdown tables and visualization charts.",

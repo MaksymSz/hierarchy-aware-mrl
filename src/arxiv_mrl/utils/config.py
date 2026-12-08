@@ -217,10 +217,23 @@ def _number(value: object, minimum: float = 0) -> bool:
     )
 
 
-def load_config(root: Path, experiment: str = "baseline") -> ProjectConfig:
+_NO_EXPERIMENT = ExperimentConfig(
+    name="",
+    representation="fixed",
+    hierarchy_aware=False,
+    active_dimensions=(512,),
+    head_levels=("category",),
+    dimension_weights={512: 1.0},
+    loss_weights={"category": 1.0, "hierarchy": 0.0},
+)
+
+
+def load_config(root: Path, experiment: str | None = "baseline") -> ProjectConfig:
     """Load all four sections and reject unsupported/incompatible settings.
 
-    This validates architecture, not the existence of future datasets or checkpoints.
+    ``experiment=None`` skips ``configs/experiments/`` entirely, for the data stages, which only
+    read ``config.data``. This validates architecture, not the existence of future datasets or
+    checkpoints.
     """
     folder = root / "configs"
     pretrain_path = folder / "pretrain.yaml"
@@ -229,14 +242,16 @@ def load_config(root: Path, experiment: str = "baseline") -> ProjectConfig:
         _section(folder / "data.yaml", DataConfig),
         _section(folder / "model.yaml", ModelConfig),
         _section(folder / "training.yaml", TrainingConfig),
-        _section(folder / "experiments" / f"{safe_name(experiment)}.yaml", ExperimentConfig),
+        _NO_EXPERIMENT
+        if experiment is None
+        else _section(folder / "experiments" / f"{safe_name(experiment)}.yaml", ExperimentConfig),
         _section(pretrain_path, PretrainConfig) if pretrain_path.exists() else PretrainConfig(),
         _section(evaluation_path, EvaluationConfig)
         if evaluation_path.exists()
         else EvaluationConfig(),
     )
     d, m, t, e = config.data, config.model, config.training, config.experiment
-    _require(e.name == experiment, "Experiment name must match its file")
+    _require(e.name == (experiment or ""), "Experiment name must match its file")
     _require(d.source == "arxiv_oai", "Only the planned arXiv OAI source is supported")
     _require(
         _integer(d.target_papers) and 1_000 <= d.target_papers <= 250_000,

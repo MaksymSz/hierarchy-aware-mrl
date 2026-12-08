@@ -545,8 +545,8 @@ def test_cli_bench_plan_and_missing_action(tmp_path: Path, capsys: pytest.Captur
     from arxiv_mrl.cli import main
 
     shutil.copytree(REPO / "configs", tmp_path / "configs")
-    assert main(["bench", "plan", "--root", str(tmp_path)]) == 0
+    assert main(["bench", "plan", "--root", str(tmp_path), "--run-id", "20260101T000000"]) == 0
     assert "cells" in capsys.readouterr().out
-    assert (tmp_path / "outputs" / "benchmark" / "default" / "plan.json").is_file()
+    assert (tmp_path / "outputs" / "20260101T000000" / "benchmark" / "plan.json").is_file()
     with pytest.raises(SystemExit):
         main(["bench", "--root", str(tmp_path)])
