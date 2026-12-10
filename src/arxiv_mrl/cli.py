@@ -23,6 +23,8 @@ from arxiv_mrl.training.pretrain import Pretrainer, find_latest_pretrain_checkpo
 from arxiv_mrl.training.trainer import Trainer
 from arxiv_mrl.utils.config import load_config
 from arxiv_mrl.utils.logging import configure_logging
+from arxiv_mrl.utils.runs import resolve_run_id
+from arxiv_mrl.utils.tracking import log_data_run
 
 
 def _load_records(path: Path) -> list[dict[str, Any]]:
@@ -33,6 +35,9 @@ def _load_records(path: Path) -> list[dict[str, Any]]:
             if line:
                 records.append(json.loads(line))
     return records
+
+
+DATA_COMMANDS = ("collect", "merge", "preprocess", "validate-data", "eda")
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -72,11 +77,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--root", type=Path, default=Path.cwd(), help="Repository root with configs/"
     )
-    parser.add_argument("--experiment", default="baseline", help="Name in configs/experiments/")
     parser.add_argument(
-        "--model",
+        "--experiment",
         default=None,
-        help="Override the experiment's model config (name in configs/, e.g. model_transformer)",
+        help="Name in configs/experiments/ (default baseline; ignored by the data stages)",
+    )
+    parser.add_argument(
+        "--run-id",
+        default=None,
+        help="'eda' and 'bench': results go to outputs/<run-id>/ (default: newest run folder, "
+        "or a new one; 'new' forces a fresh timestamped folder)",
     )
     parser.add_argument(
         "--validate-only", action="store_true", help="Validate config; no stage work"
@@ -195,8 +205,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     root = args.root.resolve()
+    data_only = args.cmd in DATA_COMMANDS and not args.validate_only
+    experiment = args.experiment or (None if data_only else "baseline")
     try:
-        config = load_config(root, args.experiment, args.model)
+        config = load_config(root, experiment)
     except (ValueError, OSError, yaml.YAMLError) as exc:
         parser.error(str(exc))
 
@@ -208,6 +220,11 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     configure_logging()
     cmd = args.cmd
+    run_root = None
+    if cmd in ("eda", "bench"):
+        output_dir = config.training.output_dir
+        run_root = f"{output_dir}/{resolve_run_id(root, output_dir, args.run_id)}"
+        logging.getLogger(__name__).info("Run folder: %s", run_root)
 
     if cmd == "validate" or args.validate_only:
         print(
@@ -217,7 +234,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         return 0
 
-    logging.getLogger(__name__).info("Requested cmd=%s experiment=%s", cmd, args.experiment)
+    logging.getLogger(__name__).info("Requested cmd=%s experiment=%s", cmd, experiment)
 
     if cmd == "collect":
         ArxivCollector(data_config).collect(
@@ -233,6 +250,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         merge_manifests(data_config, root, domains)
     elif cmd == "preprocess":
         preprocess(data_config, root, step=args.step)
+        if args.step == "all":
+            log_data_run(root, config)
     elif cmd == "validate-data":
         tax_path = root / data_config.taxonomy_file
         tax_cats: set[str] | None = None
@@ -256,11 +275,16 @@ def main(argv: Sequence[str] | None = None) -> int:
                 parser.error(f"Processed manifest not found: {proc_path}")
             records = _load_records(proc_path)
             cr_path = root / data_config.processed_dir / "cleaning_report.json"
+            proc_tax_cats = tax_cats
+            if proc_tax_cats is not None:
+                from arxiv_mrl.data.categories import synthetic_other_categories
+
+                proc_tax_cats = proc_tax_cats | synthetic_other_categories(tax.categories)
             return run_validation_cli(
                 "processed",
                 records,
                 expected_ratios=data_config.split_ratios,
-                taxonomy_categories=tax_cats,
+                taxonomy_categories=proc_tax_cats,
                 cleaning_report_path=cr_path if cr_path.exists() else None,
             )
     elif cmd == "eda":
@@ -297,7 +321,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             views_tokens["sparse"] = [[t.lower() for t in doc if t.isalpha()] for doc in raw_toks]
 
         fp = fingerprint([proc_path], data_config)
-        out_dir = root / "outputs" / "reports" / fp / "eda"
+        out_dir = root / run_root / "eda"
         generate_eda_report(
             records=records,
             cleaning_report=cleaning_report,
@@ -334,6 +358,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             tuning=args.tuning,
             force=args.force,
             strict=args.strict,
+            run_root=run_root,
         )
     elif cmd == "evaluate":
         metrics = evaluate(

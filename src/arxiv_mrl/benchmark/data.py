@@ -98,6 +98,16 @@ def _load(path: Path) -> BenchmarkData | None:
     )
 
 
+def save_cached_targets(run_dir: Path, data: BenchmarkData) -> None:
+    """Persist ``BenchmarkData`` under ``<run_dir>/labels.npz``."""
+    _save(run_dir / "labels.npz", data)
+
+
+def load_cached_targets(run_dir: Path) -> BenchmarkData | None:
+    """Load cached ``BenchmarkData`` from ``<run_dir>/labels.npz`` without fingerprint checks."""
+    return _load(run_dir / "labels.npz")
+
+
 def data_fingerprint(config: ProjectConfig, root: Path) -> str:
     processed = root / config.data.processed_dir
     return fingerprint([processed / "manifest.pkl", processed / "label_maps.json"], None)
@@ -126,7 +136,7 @@ def load_benchmark_data(config: ProjectConfig, root: Path, run_dir: Path) -> Ben
         if not needed.is_file():
             raise FileNotFoundError(f"Missing {needed}; run `make preprocess` first")
     label_maps = json.loads(paths.label_maps.read_text(encoding="utf-8"))
-    taxonomy = Taxonomy.from_json(paths.taxonomy)
+    taxonomy = Taxonomy.from_json(paths.taxonomy).with_synthetic_other()
 
     splits: dict[str, SplitTargets] = {}
     for name in SPLITS:

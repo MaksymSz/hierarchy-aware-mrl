@@ -1,4 +1,4 @@
-"""``arxiv-mrl bench <action>``: plan, embed, run-cells, aggregate, significance, report, all."""
+"""``arxiv-mrl bench <action>``: plan, embed, run-cells, metrics, aggregate, significance, report, all."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-ACTIONS = ("plan", "embed", "run-cells", "aggregate", "significance", "report", "all")
+ACTIONS = ("plan", "embed", "run-cells", "metrics", "aggregate", "significance", "report", "all")
 FAMILIES = ("all", "baselines", "encoders")
 
 
@@ -56,6 +56,10 @@ def _embed(
     return 1 if failures else 0
 
 
+def _mlflow_uri(project: ProjectConfig, root: Path) -> str:
+    return (root / project.training.output_dir / "mlruns").resolve().as_uri()
+
+
 def _run_cells(
     cfg: BenchmarkConfig,
     project: ProjectConfig,
@@ -70,7 +74,7 @@ def _run_cells(
 
     run_dir = cfg.run_dir(root)
     data = load_benchmark_data(project, root, run_dir)
-    uri = (root / project.training.output_dir / "mlruns").resolve().as_uri()
+    uri = _mlflow_uri(project, root)
     summary = run_benchmark(
         cfg,
         root,
@@ -87,6 +91,22 @@ def _run_cells(
     )
     nothing_ran = summary.attempted == 0 and bool(summary.missing_embeddings)
     return 1 if summary.failed or nothing_ran else 0
+
+
+def _metrics(cfg: BenchmarkConfig, project: ProjectConfig, root: Path) -> int:
+    from arxiv_mrl.benchmark.custom_metrics import compute_custom_metrics
+
+    run_dir = cfg.run_dir(root)
+    tables = compute_custom_metrics(
+        cfg,
+        run_dir=run_dir,
+        processed_dir=root / project.data.processed_dir,
+        taxonomy_file=root / project.data.taxonomy_file,
+    )
+    for name in tables:
+        print(f"{name}: {run_dir / f'{name}.csv'}")
+    print(f"custom_metrics: {run_dir / 'custom_metrics.md'}")
+    return 0
 
 
 def _aggregate(cfg: BenchmarkConfig, root: Path) -> int:
@@ -109,11 +129,18 @@ def _significance(cfg: BenchmarkConfig, root: Path) -> int:
     return 0
 
 
-def _report(cfg: BenchmarkConfig, root: Path) -> int:
+def _report(cfg: BenchmarkConfig, project: ProjectConfig, root: Path) -> int:
     from arxiv_mrl.benchmark.report import render_report
+    from arxiv_mrl.benchmark.tracking import MlflowLogger
 
-    for path in render_report(cfg.run_dir(root)):
+    run_dir = cfg.run_dir(root)
+    for path in render_report(run_dir):
         print(f"figure: {path}")
+    tracker = MlflowLogger(cfg.mlflow_experiment, _mlflow_uri(project, root), enabled=cfg.tracking)
+    try:
+        tracker.log_report(run_dir, run_name=cfg.run_name)
+    finally:
+        tracker.close()
     return 0
 
 
@@ -130,30 +157,34 @@ def bench_main(
     tuning: str | None = None,
     force: bool = False,
     strict: bool = False,
+    run_root: str | None = None,
 ) -> int:
     if action not in ACTIONS:
         raise ValueError(f"Unknown bench action {action!r}; choose from {ACTIONS}")
     if family not in FAMILIES:
         raise ValueError(f"--family must be one of {FAMILIES}")
-    cfg = load_benchmark_config(root, config_path)
+    cfg = load_benchmark_config(root, config_path, run_root)
     if action == "plan":
         return _plan(cfg, root)
     if action == "embed":
         return _embed(cfg, project, root, family, force, strict)
     if action == "run-cells":
         return _run_cells(cfg, project, root, shard, cell_ids, fail_fast, tuning)
+    if action == "metrics":
+        return _metrics(cfg, project, root)
     if action == "aggregate":
         return _aggregate(cfg, root)
     if action == "significance":
         return _significance(cfg, root)
     if action == "report":
-        return _report(cfg, root)
+        return _report(cfg, project, root)
     for step in (
         lambda: _embed(cfg, project, root, "all", force, strict),
         lambda: _run_cells(cfg, project, root, shard, cell_ids, fail_fast, tuning),
+        lambda: _metrics(cfg, project, root),
         lambda: _aggregate(cfg, root),
         lambda: _significance(cfg, root),
-        lambda: _report(cfg, root),
+        lambda: _report(cfg, project, root),
     ):
         code = step()
         if code:

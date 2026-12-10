@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -95,8 +96,11 @@ class BenchmarkConfig:
     tracking: bool = True
     mlflow_experiment: str = "arxiv-mrl-benchmark"
     results_dir: str = "outputs/benchmark"
+    run_root: str | None = None
 
     def run_dir(self, root: Path) -> Path:
+        if self.run_root:
+            return root / self.run_root / "benchmark"
         return root / self.results_dir / self.run_name
 
     def embedder(self, label: str) -> EmbedderSpec:
@@ -273,12 +277,18 @@ def parse_benchmark_config(raw: Any) -> BenchmarkConfig:
     )
 
 
-def load_benchmark_config(root: Path, path: Path | str | None = None) -> BenchmarkConfig:
-    """Load ``configs/benchmark.yaml`` (or ``path``, relative to ``root``)."""
+def load_benchmark_config(
+    root: Path, path: Path | str | None = None, run_root: str | None = None
+) -> BenchmarkConfig:
+    """Load ``configs/benchmark.yaml`` (or ``path``, relative to ``root``).
+
+    ``run_root`` (``outputs/<run_id>``) puts the results in ``<run_root>/benchmark``,
+    overriding ``results_dir``/``run_name``.
+    """
     target = Path(path) if path is not None else Path("configs/benchmark.yaml")
     if not target.is_absolute():
         target = root / target
     if not target.is_file():
         raise FileNotFoundError(f"Benchmark config not found: {target}")
     with target.open(encoding="utf-8") as stream:
-        return parse_benchmark_config(yaml.safe_load(stream))
+        return dataclasses.replace(parse_benchmark_config(yaml.safe_load(stream)), run_root=run_root)

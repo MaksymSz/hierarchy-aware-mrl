@@ -62,6 +62,22 @@ class Taxonomy:
         return {node.id for node in self._nodes.values() if node.level == "category"}
 
 
+    def with_synthetic_other(self) -> "Taxonomy":
+        """Add the ``<archive>.other`` buckets the rare-class ``merge_to_parent`` policy creates.
+
+        Each bucket becomes a category beside its siblings, so it shares their parent. Use this
+        wherever processed labels are consumed; the raw taxonomy stays the source of truth for
+        which categories are valid input.
+        """
+        extra: dict[str, TaxonomyNode] = {}
+        for node in self._nodes.values():
+            if node.level != "category" or "." not in node.id:
+                continue
+            synthetic = f"{node.id.rsplit('.', 1)[0]}.other"
+            if synthetic not in self._nodes and synthetic not in extra:
+                extra[synthetic] = TaxonomyNode(synthetic, "category", node.parent)
+        return Taxonomy([*self._nodes.values(), *extra.values()])
+
     @classmethod
     def from_json(cls, path: Path) -> "Taxonomy":
         """Read {source, version, nodes:[{id, level, parent}]} taxonomy artifact."""

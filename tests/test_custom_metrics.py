@@ -29,6 +29,8 @@ from arxiv_mrl.benchmark.custom_metrics import (
     taxonomy_alignment,
     taxonomy_weighted_accuracy,
     tree_distance_matrix,
+    twa_chance,
+    twa_skill,
 )
 from arxiv_mrl.benchmark.data import save_cached_targets
 from arxiv_mrl.benchmark.runner import run_benchmark
@@ -89,6 +91,21 @@ def test_retention_aurc_and_d95_on_a_known_curve() -> None:
     assert np.isnan(smallest_width_reaching([32, 64], [0.0, 0.0]))
 
 
+def test_retention_is_capped_so_a_narrow_win_is_not_rewarded() -> None:
+    assert retention([1.2, 1.0]).tolist() == [1.0, 1.0]
+    assert aurc([32, 64], [1.2, 1.0]) == pytest.approx(1.0)
+
+
+def test_twa_skill_is_zero_at_chance_and_one_when_exact() -> None:
+    dist = np.array([[0.0, 1.0, 2.0], [1.0, 0.0, 2.0], [2.0, 2.0, 0.0]])
+    y_true = np.array([0, 1, 2])
+    chance = twa_chance(y_true, dist, 2.0)
+    assert chance == pytest.approx(1 - (1.0 + 1.0 + 4 / 3) / 3 / 2)
+    assert twa_skill(chance, chance) == pytest.approx(0.0)
+    assert twa_skill(1.0, chance) == pytest.approx(1.0)
+    assert np.isnan(twa_skill(0.5, 1.0))
+
+
 def test_hace_rewards_staying_good_and_being_good() -> None:
     dims = [32, 64, 128]
     robust = hace(dims, [0.8, 0.85, 0.9])
@@ -112,6 +129,7 @@ def _summary_frame() -> pd.DataFrame:
                         "dim": dim,
                         "test_macro_f1": f1 + delta,
                         "twa": 0.5 + (f1 + delta) / 2,
+                        "twa_skill": f1 + delta,
                         "bytes_per_paper": dim * 4,
                     }
                 )

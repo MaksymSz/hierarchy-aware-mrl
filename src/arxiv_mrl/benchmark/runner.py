@@ -68,9 +68,12 @@ class ResultSink:
                     rows.append(json.loads(line))
         return rows
 
-    def completed_ids(self) -> set[str]:
+    def completed_cells(self) -> list[dict[str, Any]]:
         rows = self._read(self.run_dir / "results", "cells")
-        return {r["cell_id"] for r in rows if r.get("status") == "ok"}
+        return [r for r in rows if r.get("status") == "ok"]
+
+    def completed_ids(self) -> set[str]:
+        return {r["cell_id"] for r in self.completed_cells()}
 
     def retrieval_keys(self) -> set[tuple[str, str, int]]:
         rows = self._read(self.run_dir / "results", "retrieval")
@@ -307,5 +310,6 @@ def run_benchmark(
                     sink.append_cell(_failure(cell, exc))
                     summary.failed += 1
     finally:
+        tracker.log_summary(sink.completed_cells())
         tracker.close()
     return summary

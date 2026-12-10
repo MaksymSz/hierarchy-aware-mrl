@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections import Counter
+
 from arxiv_mrl.data.categories import (
     ALIAS_MAP,
     LEGACY_MAP,
@@ -12,6 +14,7 @@ from arxiv_mrl.data.categories import (
     normalize_category,
     normalize_record_categories,
     report_unseen_categories,
+    synthetic_other_categories,
 )
 
 # Dummy counts and taxonomy set
@@ -24,8 +27,8 @@ class TestNormalizeCategory:
     def test_alias_math_it_to_cs_it(self) -> None:
         assert normalize_category("math.IT", ALIAS_MAP, LEGACY_MAP) == "cs.IT"
 
-    def test_alias_math_st_to_stat_th(self) -> None:
-        assert normalize_category("math.ST", ALIAS_MAP, LEGACY_MAP) == "stat.TH"
+    def test_alias_stat_th_to_math_st(self) -> None:
+        assert normalize_category("stat.TH", ALIAS_MAP, LEGACY_MAP) == "math.ST"
 
     def test_legacy_alg_geom_to_math_ag(self) -> None:
         assert normalize_category("alg-geom", ALIAS_MAP, LEGACY_MAP) == "math.AG"
@@ -90,6 +93,33 @@ class TestParent:
 
     def test_astro_ph_subcategory(self) -> None:
         assert _parent("astro-ph.GA") == "astro-ph"
+
+
+# synthetic_other_categories
+
+class TestSyntheticOtherCategories:
+    def test_dotted_categories_produce_other_bucket(self) -> None:
+        result = synthetic_other_categories({"cs.LG", "cs.AI", "astro-ph.GA"})
+        assert result == {"cs.other", "astro-ph.other"}
+
+    def test_bare_archive_has_no_bucket(self) -> None:
+        assert synthetic_other_categories({"math-ph"}) == set()
+
+    def test_matches_what_merge_to_parent_can_produce(self) -> None:
+        """Processed-stage taxonomy checks must accept every bucket
+        merge_to_parent can emit, or legitimately remapped records are
+        wrongly flagged as unknown categories."""
+        train_counts = Counter({"cs.LG": 1})  # below min_support -> rare
+        updated, remap = apply_rare_class_policy(
+            [{"primary_category": "cs.LG", "split": "train"}],
+            train_counts,
+            min_support=50,
+            policy="merge_to_parent",
+            taxonomy_categories={"cs.LG"},
+        )
+        produced = {r["primary_category"] for r in updated}
+        assert produced <= synthetic_other_categories({"cs.LG"})
+        assert remap == {"cs.LG": "cs.other"}
 
 
 # apply_rare_class_policy

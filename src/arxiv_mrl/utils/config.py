@@ -2,7 +2,6 @@
 
 import math
 import re
-from collections.abc import Mapping
 from dataclasses import MISSING, Field, asdict, dataclass, field, fields
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
@@ -64,10 +63,6 @@ class ModelConfig:
     embedding_dim: int
     matryoshka_dimensions: tuple[int, ...]
     classifier: str
-    num_heads: int = 4
-    ffn_multiplier: float = 8 / 3
-    rope_theta: float = 10000.0
-    embedding_init_std: float = 1.0  # BiGRU token embeddings; 1.0 = torch default N(0, 1)
 
 
 @dataclass(frozen=True)
@@ -86,8 +81,6 @@ class TrainingConfig:
     metrics: tuple[str, ...]
     retrieval_k: tuple[int, ...]
     grad_clip_norm: float = 1.0
-    lr_schedule: str = "constant"  # constant | cosine (both after warmup)
-    warmup_ratio: float = 0.0  # share of optimizer steps spent ramping the lr up linearly
 
 
 @dataclass(frozen=True)
@@ -131,7 +124,6 @@ class ExperimentConfig:
     head_levels: tuple[str, ...]
     dimension_weights: dict[int, float]
     loss_weights: dict[str, float]
-    model_config: str = "model"  # configs/<model_config>.yaml; the encoder this experiment trains
 
 
 @dataclass(frozen=True)
@@ -150,20 +142,6 @@ class ProjectConfig:
 def _has_default(f: Field[Any]) -> bool:
     """Return True if a dataclass field has a default value or factory."""
     return f.default is not MISSING or f.default_factory is not MISSING
-
-
-def section_matches(
-    saved: Mapping[str, Any],
-    current: Mapping[str, Any],
-    section: type[ModelConfig | ExperimentConfig],
-) -> bool:
-    """Compare a checkpoint's stored config section with the current one.
-
-    Fields added after the checkpoint was written are filled with their defaults, so older
-    checkpoints stay loadable.
-    """
-    defaults = {f.name: f.default for f in fields(section) if f.default is not MISSING}
-    return {**defaults, **dict(saved)} == dict(current)
 
 
 def _section[
@@ -239,26 +217,19 @@ def _number(value: object, minimum: float = 0) -> bool:
     )
 
 
-def load_config(
-    root: Path, experiment: str = "baseline", model: str | None = None
-) -> ProjectConfig:
+def load_config(root: Path, experiment: str = "baseline") -> ProjectConfig:
     """Load all four sections and reject unsupported/incompatible settings.
 
-    The model file is ``model`` if given, else the experiment's ``model_config``. This validates
-    architecture, not the existence of future datasets or checkpoints.
+    This validates architecture, not the existence of future datasets or checkpoints.
     """
     folder = root / "configs"
-    experiment_section = _section(
-        folder / "experiments" / f"{safe_name(experiment)}.yaml", ExperimentConfig
-    )
-    model_file = safe_name(model if model is not None else experiment_section.model_config)
     pretrain_path = folder / "pretrain.yaml"
     evaluation_path = folder / "evaluation.yaml"
     config = ProjectConfig(
         _section(folder / "data.yaml", DataConfig),
-        _section(folder / f"{model_file}.yaml", ModelConfig),
+        _section(folder / "model.yaml", ModelConfig),
         _section(folder / "training.yaml", TrainingConfig),
-        experiment_section,
+        _section(folder / "experiments" / f"{safe_name(experiment)}.yaml", ExperimentConfig),
         _section(pretrain_path, PretrainConfig) if pretrain_path.exists() else PretrainConfig(),
         _section(evaluation_path, EvaluationConfig)
         if evaluation_path.exists()
@@ -292,10 +263,8 @@ def load_config(
         "Token settings must be positive integers",
     )
     _require(
-        m.encoder in ("bigru_attention", "transformer")
-        and m.pretrained is False
-        and m.classifier == "linear",
-        "Use a scratch bigru_attention or transformer encoder and linear classifiers",
+        m.encoder == "bigru_attention" and m.pretrained is False and m.classifier == "linear",
+        "Use a scratch BiGRU attention encoder and linear classifiers",
     )
     _require(
         all(
@@ -305,24 +274,6 @@ def load_config(
         "Model dimensions must be positive integers",
     )
     _require(_number(m.dropout) and m.dropout < 1, "dropout must be in [0, 1)")
-    _require(
-        _number(m.embedding_init_std) and m.embedding_init_std > 0,
-        "embedding_init_std must be positive",
-    )
-    if m.encoder == "transformer":
-        _require(
-            _integer(m.num_heads)
-            and m.hidden_dim % m.num_heads == 0
-            and (m.hidden_dim // m.num_heads) % 2 == 0,
-            "num_heads must divide hidden_dim and leave an even head dimension (RoPE)",
-        )
-        _require(
-            _number(m.ffn_multiplier)
-            and m.ffn_multiplier > 0
-            and _number(m.rope_theta)
-            and m.rope_theta > 0,
-            "ffn_multiplier and rope_theta must be positive",
-        )
     _require(
         all(_integer(x) for x in m.matryoshka_dimensions)
         and m.matryoshka_dimensions == (32, 64, 128, 256, 512)
@@ -405,8 +356,6 @@ def load_config(
     _require(_number(p.disjoint_prob) and p.disjoint_prob <= 1, "disjoint_prob must be in [0, 1]")
     _require(_integer(p.shuffle_window, 0), "shuffle_window must be a non-negative integer")
     _require(_number(t.grad_clip_norm) and t.grad_clip_norm > 0, "grad_clip_norm must be positive")
-    _require(t.lr_schedule in ("constant", "cosine"), "lr_schedule must be constant or cosine")
-    _require(_number(t.warmup_ratio) and t.warmup_ratio < 1, "warmup_ratio must be in [0, 1)")
     _require(t.loss == "cross_entropy", "Only the planned cross_entropy loss is supported")
     _require(
         t.metrics == ("accuracy", "macro_f1", "micro_f1", "hierarchical_consistency"),

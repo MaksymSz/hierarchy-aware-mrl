@@ -16,6 +16,7 @@ from arxiv_mrl.training.module import PaperLightningModule
 from arxiv_mrl.utils.config import ProjectConfig
 from arxiv_mrl.utils.experiment import create_run
 from arxiv_mrl.utils.reproducibility import seed_everything
+from arxiv_mrl.utils.tracking import config_files, provenance_tags
 
 logger = logging.getLogger(__name__)
 
@@ -62,6 +63,16 @@ class Trainer:
         else:
             logger.info("MLflow not installed; logging to CSV only (`uv sync --group tracking`)")
         return loggers
+
+    def _log_run_metadata(self, lg: MLFlowLogger, root: Path, provenance: dict[str, Any]) -> None:
+        """Tag the MLflow run with git/dataset provenance and attach the config YAMLs."""
+        client, run_id = lg.experiment, lg.run_id
+        tags = {"stage": "train", "experiment": self.config.experiment.name}
+        tags.update(provenance_tags(root, provenance))
+        for key, value in tags.items():
+            client.set_tag(run_id, key, value)
+        for path in config_files(root, self.config.experiment.name):
+            client.log_artifact(run_id, str(path), "configs")
 
     def fit(self, root: Path, init_from: Path | None = None) -> Path:
         """Return best checkpoint path; only initialize a run after inputs validate.
@@ -139,6 +150,8 @@ class Trainer:
         _flatten("", cfg.to_dict(), flat)
         for lg in loggers:
             lg.log_hyperparams(flat)
+            if isinstance(lg, MLFlowLogger):
+                self._log_run_metadata(lg, root, module.provenance)
 
         steps_per_epoch = max(1, len(data.train_dataloader()))
         trainer = pl.Trainer(

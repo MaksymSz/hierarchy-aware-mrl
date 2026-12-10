@@ -64,3 +64,25 @@ def test_committed_taxonomy_artifact() -> None:
     for alias in raw["aliases"]:
         with pytest.raises(KeyError):
             tax.path(alias["from"])
+
+
+def test_with_synthetic_other_adds_sibling_buckets_without_touching_original() -> None:
+    from arxiv_mrl.data.taxonomy import Taxonomy, TaxonomyNode
+
+    base = Taxonomy(
+        [
+            TaxonomyNode("g:physics", "group", None),
+            TaxonomyNode("a:astro-ph", "archive", "g:physics"),
+            TaxonomyNode("astro-ph.CO", "category", "a:astro-ph"),
+            TaxonomyNode("g:cs", "group", None),
+            TaxonomyNode("cs.AI", "category", "g:cs"),
+            TaxonomyNode("quant-ph", "category", "g:physics"),
+        ]
+    )
+    extended = base.with_synthetic_other()
+
+    assert extended.path("astro-ph.other") == ("g:physics", "a:astro-ph", "astro-ph.other")
+    assert extended.path("cs.other") == ("g:cs", "cs.other")
+    assert "quant-ph.other" not in extended.categories  # no dotted parent: nothing to merge into
+    assert "astro-ph.other" not in base.categories
+    assert extended.with_synthetic_other().categories == extended.categories

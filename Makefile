@@ -18,7 +18,7 @@ AIRFLOW__CORE__DAGS_FOLDER := $(CURDIR)/dags
 AIRFLOW__CORE__LOAD_EXAMPLES := False
 export AIRFLOW_HOME AIRFLOW__CORE__DAGS_FOLDER AIRFLOW__CORE__LOAD_EXAMPLES
 
-.PHONY: bench-plan bench-embed bench-run bench-metrics bench-aggregate bench-significance bench-report bench help setup lock test lint format typecheck check smoke validate collect collect-all merge preprocess pretrain train evaluate pipeline build workflow-install airflow airflow-init airflow-check airflow-trigger airflow-trigger-full mlflow
+.PHONY: bench-plan bench-embed bench-run bench-metrics bench-aggregate bench-significance bench-report bench help setup lock test lint format typecheck check smoke validate collect collect-all merge preprocess pretrain train evaluate pipeline build clear stop workflow-install airflow airflow-init airflow-check airflow-trigger airflow-trigger-full mlflow
 
 help:
 	@echo "setup | lock | check | format | smoke | build"
@@ -27,6 +27,8 @@ help:
 	@echo "Options: EXPERIMENT=baseline/mrl/hierarchical/hierarchy_mrl (+ _transformer variants) ARGS=--validate-only"
 	@echo "bench-plan | bench-embed | bench-run | bench-metrics | bench-aggregate | bench-significance | bench-report | bench"
 	@echo "         BENCH_CONFIG=configs/benchmark.yaml FAMILY=baselines|encoders SHARD=0/4 TUNING=none|grid|random"
+	@echo "clear   delete all generated data and outputs (asks first; FORCE=1 skips the prompt)"
+	@echo "stop    stop running Airflow, MLflow, and project background processes"
 	@echo "mlflow  (UI at http://$(MLFLOW_HOST):$(MLFLOW_PORT); override with MLFLOW_PORT=...)"
 	@echo "         INIT_FROM=latest  (train: fine-tune from the newest pretrain run)"
 	@echo "         DOMAIN=cs   (single domain for collect)"
@@ -146,6 +148,14 @@ pipeline:
 build:
 	$(UV) build
 
+# Remove generated data/ and outputs/ (kept: taxonomy.json, .gitkeep, .venv, Airflow state).
+clear:
+	@./scripts/clear.sh $(if $(FORCE),--yes)
+
+# Stop running Airflow, MLflow, and project background processes.
+stop:
+	@AIRFLOW_ENV="$(AIRFLOW_ENV)" AIRFLOW_HOME="$(AIRFLOW_HOME)" MLFLOW_PORT="$(MLFLOW_PORT)" ./scripts/stop.sh
+
 # Orchestration dependencies are separate from the ML environment. POSIX only.
 workflow-install:
 	$(UV) venv --python $(AIRFLOW_PYTHON) $(AIRFLOW_ENV)
@@ -168,7 +178,7 @@ airflow-check:
 	$(AIRFLOW_ENV)/bin/python -m pytest tests/test_airflow.py -m airflow
 
 airflow-trigger:
-	$(AIRFLOW_ENV)/bin/airflow dags trigger arxiv_data_pipeline --conf '{"experiment":"$(EXPERIMENT)", "target_papers_per_domain": $(if $(TARGET_PAPERS),$(TARGET_PAPERS),0), "domains": $(if $(DOMAINS),[$(shell echo '$(DOMAINS)' | sed 's/ /","/g' | sed 's/^/"/' | sed 's/$$/"/')],null)}'
+	$(AIRFLOW_ENV)/bin/airflow dags trigger arxiv_data_pipeline --conf '{"target_papers_per_domain": $(if $(TARGET_PAPERS),$(TARGET_PAPERS),0), "domains": $(if $(DOMAINS),[$(shell echo '$(DOMAINS)' | sed 's/ /","/g' | sed 's/^/"/' | sed 's/$$/"/')],null)}'
 
 # Whole experiment through Airflow: data -> training -> benchmark. STAGES="data benchmark" runs a subset.
 airflow-trigger-full:
