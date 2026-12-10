@@ -163,7 +163,8 @@ def _confusion(inp: _PlotInputs, level: str, path: Path) -> None:
     figure.savefig(path, dpi=DPI)
 
 
-def _per_class_f1(inp: _PlotInputs, path: Path) -> None:
+def _category_scores(inp: _PlotInputs) -> tuple[Tensor, Tensor, Tensor]:
+    """(F1, test support, train support) per category at the widest width."""
     valid = inp.test.masks["category"]
     target = inp.test.targets["category"][valid]
     pred = inp.predictions[inp.width]["category"][valid]
@@ -172,6 +173,40 @@ def _per_class_f1(inp: _PlotInputs, path: Path) -> None:
     test_support = torch.bincount(target, minlength=count)
     train_valid = inp.train.masks["category"]
     train_support = torch.bincount(inp.train.targets["category"][train_valid], minlength=count)
+    return f1, test_support, train_support
+
+
+def per_category_f1_table(
+    results: dict[str, Any],
+    extraction: Extraction,
+    predictions: dict[int, dict[str, Tensor]],
+    train: SplitLabels,
+    test: SplitLabels,
+    ctx: ScoringContext,
+) -> dict[str, list[Any]]:
+    """Per-category F1 and support at the widest width, as columns; weakest categories first."""
+    if not predictions:
+        return {}
+    inp = _PlotInputs(results, extraction, predictions, train, test, ctx)
+    f1, test_support, train_support = _category_scores(inp)
+    group_of = _category_group_ids(ctx)
+    rows = sorted(
+        (i for i in range(ctx.num_categories) if int(test_support[i]) > 0),
+        key=lambda i: float(f1[i]),
+    )
+    return {
+        "category": [ctx.id_to_label["category"][i] for i in rows],
+        "group": [_short(ctx.id_to_label["group"][int(group_of[i])]) for i in rows],
+        "f1": [float(f1[i]) for i in rows],
+        "test_support": [int(test_support[i]) for i in rows],
+        "train_support": [int(train_support[i]) for i in rows],
+        "width": [inp.width] * len(rows),
+    }
+
+
+def _per_class_f1(inp: _PlotInputs, path: Path) -> None:
+    f1, test_support, train_support = _category_scores(inp)
+    count = inp.ctx.num_categories
     classes = sorted(
         (i for i in range(count) if int(test_support[i]) > 0),
         key=lambda i: -int(train_support[i]),

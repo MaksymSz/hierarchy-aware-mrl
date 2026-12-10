@@ -4,9 +4,13 @@
   the tree distance between category nodes. Accuracy with partial credit for near misses.
 * **CLA** (cross-list-aware accuracy): correct when the prediction is the primary *or any
   cross-listed* category. ``ambiguity_gap = CLA - accuracy``.
-* **Retention** ``R(d) = M(d) / M(d_max)``; **AURC** the normalized trapezoid area under R over
-  ``log2 d``; **d95** the smallest width with ``R >= 0.95``.
-* **HACE** = ``AURC(TWA) * TWA(d_max)``: good, stays good under compression, and errs mildly.
+* **TWA skill** = ``(TWA - TWA_chance) / (1 - TWA_chance)`` where ``TWA_chance`` is the TWA of a
+  uniformly random category prediction for the same true labels. The tree is shallow, so raw TWA
+  has a high floor; skill is 0 at chance and 1 for exact predictions.
+* **Retention** ``R(d) = min(M(d) / M(d_max), 1)`` (capped, so a narrower width that beats the
+  widest is not rewarded); **AURC** the normalized trapezoid area under R over ``log2 d``;
+  **d95** the smallest width with ``R >= 0.95``.
+* **HACE** = ``AURC(skill) * skill(d_max)``: good, stays good under compression, and errs mildly.
 * **TAS** (taxonomy alignment): Spearman rho between pairwise cosine distances of the train
   class centroids and the taxonomy tree distances, plus silhouette scores for group and category
   labels. Classifier-free: it measures whether the geometry encodes the hierarchy.
@@ -103,6 +107,20 @@ def taxonomy_weighted_accuracy(
     return float(1.0 - dist[y_true, y_pred].mean() / max_dist)
 
 
+def twa_chance(y_true: IntArray, dist: FloatArray, max_dist: float) -> float:
+    """TWA of a uniformly random category prediction for these true labels."""
+    if y_true.size == 0:
+        return float("nan")
+    return float(1.0 - dist[y_true].mean() / max_dist)
+
+
+def twa_skill(twa: float, chance: float) -> float:
+    """TWA rescaled so chance level is 0 and exact predictions are 1."""
+    if not chance < 1.0:
+        return float("nan")
+    return (twa - chance) / (1.0 - chance)
+
+
 def cross_list_sets(
     categories: Sequence[Sequence[str]], index: Mapping[str, int]
 ) -> list[frozenset[int]]:
@@ -127,11 +145,13 @@ def cell_metrics(
     dist: FloatArray,
     max_dist: float,
 ) -> dict[str, float]:
-    """TWA, CLA and the ambiguity gap for one cell's (already masked) test predictions."""
+    """TWA, its chance-corrected skill, CLA and the ambiguity gap for one cell's test predictions."""
     accuracy = float((y_true == y_pred).mean()) if y_true.size else float("nan")
     cla = cross_list_accuracy(y_true, y_pred, allowed)
+    twa = taxonomy_weighted_accuracy(y_true, y_pred, dist, max_dist)
     return {
-        "twa": taxonomy_weighted_accuracy(y_true, y_pred, dist, max_dist),
+        "twa": twa,
+        "twa_skill": twa_skill(twa, twa_chance(y_true, dist, max_dist)),
         "cla": cla,
         "ambiguity_gap": cla - accuracy,
         "mean_tree_distance": float(dist[y_true, y_pred].mean()) if y_true.size else float("nan"),
@@ -142,18 +162,18 @@ def cell_metrics(
 
 
 def retention(values: Sequence[float]) -> FloatArray:
-    """``M(d) / M(d_max)`` where ``d_max`` is the last (widest) entry."""
+    """``min(M(d) / M(d_max), 1)`` where ``d_max`` is the last (widest) entry."""
     arr = np.asarray(values, dtype=np.float64)
     if arr.size == 0 or not arr[-1] > 0:
         return np.full(arr.shape, np.nan)
-    return np.asarray(arr / arr[-1], dtype=np.float64)
+    return np.asarray(np.minimum(arr / arr[-1], 1.0), dtype=np.float64)
 
 
 def aurc(dims: Sequence[int], values: Sequence[float]) -> float:
     """Area under the retention curve over ``log2 d``, divided by the log2-width of the range.
 
     1.0 means the narrowest prefix already retains everything; a curve that only recovers at the
-    widest width scores near 0. ``nan`` for fewer than two widths.
+    widest width scores near 0. Retention is capped at 1, so the score never exceeds 1. ``nan`` for fewer than two widths.
     """
     if len(dims) < 2:
         return float("nan")
@@ -176,11 +196,14 @@ def smallest_width_reaching(
     return float("nan")
 
 
-def hace(dims: Sequence[int], twa_values: Sequence[float]) -> float:
-    """Hierarchy-Aware Compression Efficiency: ``AURC(TWA) * TWA(d_max)``."""
-    if not len(twa_values):
+def hace(dims: Sequence[int], skill_values: Sequence[float]) -> float:
+    """Hierarchy-Aware Compression Efficiency: ``AURC(skill) * skill(d_max)``.
+
+    ``skill_values`` is the chance-corrected TWA per width (see ``twa_skill``).
+    """
+    if not len(skill_values):
         return float("nan")
-    return aurc(dims, twa_values) * float(twa_values[-1])
+    return aurc(dims, skill_values) * float(skill_values[-1])
 
 
 def _unique_rows(frame: pd.DataFrame, columns: list[str]) -> list[tuple[Any, ...]]:
@@ -192,8 +215,8 @@ def _unique_rows(frame: pd.DataFrame, columns: list[str]) -> list[tuple[Any, ...
 def build_curves(summary: pd.DataFrame) -> pd.DataFrame:
     """One row per (embedder, reduction, classifier): AURC/d95 for macro-F1 and TWA, and HACE.
 
-    ``summary`` holds one row per (embedder, reduction, classifier, dim) with mean ``test_macro_f1``
-    and ``twa`` columns (mean over seeds).
+    ``summary`` holds one row per (embedder, reduction, classifier, dim) with mean ``test_macro_f1``,
+    ``twa`` and ``twa_skill`` columns (mean over seeds). HACE is built on ``twa_skill``.
     """
     rows: list[dict[str, Any]] = []
     for embedder, reduction, classifier in _unique_rows(summary, CURVE_KEY):
@@ -206,6 +229,7 @@ def build_curves(summary: pd.DataFrame) -> pd.DataFrame:
         dims = ordered["dim"].astype(int).tolist()
         f1 = ordered["test_macro_f1"].astype(float).tolist()
         twa = ordered["twa"].astype(float).tolist()
+        skill = ordered["twa_skill"].astype(float).tolist()
         rows.append(
             {
                 "embedder": embedder,
@@ -215,11 +239,13 @@ def build_curves(summary: pd.DataFrame) -> pd.DataFrame:
                 "max_dim": dims[-1],
                 "f1_max": f1[-1],
                 "twa_max": twa[-1],
+                "twa_skill_max": skill[-1],
                 "aurc_f1": aurc(dims, f1),
                 "d95_f1": smallest_width_reaching(dims, f1),
                 "aurc_twa": aurc(dims, twa),
                 "d95_twa": smallest_width_reaching(dims, twa),
-                "hace": hace(dims, twa),
+                "aurc_twa_skill": aurc(dims, skill),
+                "hace": hace(dims, skill),
             }
         )
     return pd.DataFrame(rows)
@@ -438,7 +464,7 @@ def compute_custom_metrics(
         max_dist=max_dist,
     )
     merged = ok.merge(cells, on="cell_id", how="inner")
-    value_cols = ["test_macro_f1", "twa", "cla", "ambiguity_gap", "bytes_per_paper"]
+    value_cols = ["test_macro_f1", "twa", "twa_skill", "cla", "ambiguity_gap", "bytes_per_paper"]
     summary = merged.groupby([*CURVE_KEY, "dim"], sort=True)[value_cols].mean().reset_index()
     summary["pareto_f1_vs_bytes"] = pareto_flags(
         summary["bytes_per_paper"].tolist(), summary["test_macro_f1"].tolist()
@@ -477,7 +503,8 @@ def render_markdown(tables: Mapping[str, pd.DataFrame]) -> str:
         best = curves.sort_values("hace", ascending=False).head(15)
         parts += [
             "## Leaderboard by HACE (compression-robust, mild errors)\n",
-            "`HACE = AURC(TWA) * TWA(d_max)`; components shown alongside.\n",
+            "`HACE = AURC(skill) * skill(d_max)`, where `skill` is TWA rescaled so chance = 0 and "
+            "exact = 1; retention is capped at 1. Components shown alongside.\n",
             md_table(
                 best[
                     [
@@ -485,7 +512,8 @@ def render_markdown(tables: Mapping[str, pd.DataFrame]) -> str:
                         "reduction",
                         "classifier",
                         "hace",
-                        "aurc_twa",
+                        "aurc_twa_skill",
+                        "twa_skill_max",
                         "twa_max",
                         "aurc_f1",
                         "d95_f1",
@@ -511,6 +539,7 @@ def render_markdown(tables: Mapping[str, pd.DataFrame]) -> str:
                         "dim",
                         "test_macro_f1",
                         "twa",
+                        "twa_skill",
                         "cla",
                         "ambiguity_gap",
                     ]

@@ -29,12 +29,9 @@ RUN_ID_ARG = (
 
 encoder_checkpoints = Asset("arxiv://encoder_checkpoints")
 
-import os as _os
-
 # macOS / Apple-Accelerate safety: prevent BLAS fork-safety crashes in
 # subprocesses spawned by sklearn's joblib/loky backend.
 _SAFE_ENV = {
-    **_os.environ,                                   # inherit PATH, HOME, etc. from Airflow
     "OBJC_DISABLE_INITIALIZE_FORK_SAFETY": "YES",    # prevent Accelerate ObjC fork crash
     "OMP_NUM_THREADS": "1",                          # OpenMP: 1 thread per worker
     "MKL_NUM_THREADS": "1",                          # Intel MKL
@@ -74,6 +71,7 @@ with DAG(
         task_id="plan_grid",
         bash_command='uv run --locked arxiv-mrl bench plan --config "{{ params.config }}"' + RUN_ID_ARG,
         env=_SAFE_ENV,
+        append_env=True,
         cwd=str(ROOT),
         doc_md="Resolves the benchmark grid (embedders, dimensions, classifiers, and seeds).",
     )
@@ -90,6 +88,7 @@ with DAG(
                 '--config "{{ params.config }}"' + RUN_ID_ARG
             ),
             env=_SAFE_ENV,
+            append_env=True,
             cwd=str(ROOT),
             doc_md="Compute TF-IDF, SVD, and Word2Vec baseline embeddings.",
         )
@@ -100,6 +99,7 @@ with DAG(
                 '--config "{{ params.config }}"' + RUN_ID_ARG
             ),
             env=_SAFE_ENV,
+            append_env=True,
             cwd=str(ROOT),
             doc_md="Extract embeddings from trained neural encoders across nested dimensions.",
         )
@@ -112,6 +112,7 @@ with DAG(
             + RUN_ID_ARG
         ),
         env=_SAFE_ENV,
+        append_env=True,
         cwd=str(ROOT),
         doc_md="Fits downstream classifiers and evaluates on validation/test splits.",
     )
@@ -120,6 +121,7 @@ with DAG(
         task_id="compute_custom_metrics",
         bash_command='uv run --locked arxiv-mrl bench metrics --config "{{ params.config }}"' + RUN_ID_ARG,
         env=_SAFE_ENV,
+        append_env=True,
         cwd=str(ROOT),
         doc_md=(
             "Computes the research-question metrics (TWA, CLA, retention/AURC, HACE, TAS, CDI) "
@@ -131,6 +133,7 @@ with DAG(
         task_id="aggregate_results",
         bash_command='uv run --locked arxiv-mrl bench aggregate --config "{{ params.config }}"' + RUN_ID_ARG,
         env=_SAFE_ENV,
+        append_env=True,
         cwd=str(ROOT),
         doc_md="Aggregates cell metrics into results.parquet and MLflow tracking.",
     )
@@ -139,6 +142,7 @@ with DAG(
         task_id="statistical_significance",
         bash_command='uv run --locked arxiv-mrl bench significance --config "{{ params.config }}"' + RUN_ID_ARG,
         env=_SAFE_ENV,
+        append_env=True,
         cwd=str(ROOT),
         doc_md="Executes Friedman test and Nemenyi post-hoc pairwise critical difference.",
     )
@@ -147,6 +151,7 @@ with DAG(
         task_id="generate_report",
         bash_command='uv run --locked arxiv-mrl bench report --config "{{ params.config }}"' + RUN_ID_ARG,
         env=_SAFE_ENV,
+        append_env=True,
         cwd=str(ROOT),
         doc_md="Generates comparison markdown tables and visualization charts.",
     )

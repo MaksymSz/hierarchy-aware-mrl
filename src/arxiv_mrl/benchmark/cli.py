@@ -56,6 +56,10 @@ def _embed(
     return 1 if failures else 0
 
 
+def _mlflow_uri(project: ProjectConfig, root: Path) -> str:
+    return (root / project.training.output_dir / "mlruns").resolve().as_uri()
+
+
 def _run_cells(
     cfg: BenchmarkConfig,
     project: ProjectConfig,
@@ -70,7 +74,7 @@ def _run_cells(
 
     run_dir = cfg.run_dir(root)
     data = load_benchmark_data(project, root, run_dir)
-    uri = (root / project.training.output_dir / "mlruns").resolve().as_uri()
+    uri = _mlflow_uri(project, root)
     summary = run_benchmark(
         cfg,
         root,
@@ -125,11 +129,18 @@ def _significance(cfg: BenchmarkConfig, root: Path) -> int:
     return 0
 
 
-def _report(cfg: BenchmarkConfig, root: Path) -> int:
+def _report(cfg: BenchmarkConfig, project: ProjectConfig, root: Path) -> int:
     from arxiv_mrl.benchmark.report import render_report
+    from arxiv_mrl.benchmark.tracking import MlflowLogger
 
-    for path in render_report(cfg.run_dir(root)):
+    run_dir = cfg.run_dir(root)
+    for path in render_report(run_dir):
         print(f"figure: {path}")
+    tracker = MlflowLogger(cfg.mlflow_experiment, _mlflow_uri(project, root), enabled=cfg.tracking)
+    try:
+        tracker.log_report(run_dir, run_name=cfg.run_name)
+    finally:
+        tracker.close()
     return 0
 
 
@@ -166,14 +177,14 @@ def bench_main(
     if action == "significance":
         return _significance(cfg, root)
     if action == "report":
-        return _report(cfg, root)
+        return _report(cfg, project, root)
     for step in (
         lambda: _embed(cfg, project, root, "all", force, strict),
         lambda: _run_cells(cfg, project, root, shard, cell_ids, fail_fast, tuning),
         lambda: _metrics(cfg, project, root),
         lambda: _aggregate(cfg, root),
         lambda: _significance(cfg, root),
-        lambda: _report(cfg, root),
+        lambda: _report(cfg, project, root),
     ):
         code = step()
         if code:

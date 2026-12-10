@@ -18,7 +18,7 @@ from arxiv_mrl.evaluation.extraction import (
     extract_text,
     save_embeddings,
 )
-from arxiv_mrl.evaluation.plots import write_plots
+from arxiv_mrl.evaluation.plots import per_category_f1_table, write_plots
 from arxiv_mrl.evaluation.scoring import ScoringContext, score_widths
 from arxiv_mrl.evaluation.tracking import log_to_mlflow
 from arxiv_mrl.models.encoder import BiGRUAttentionEncoder
@@ -262,5 +262,16 @@ def evaluate(
     dataset_fp = fingerprint(
         [paths.manifest, paths.vocabulary, paths.label_maps, paths.taxonomy], config.data
     )
-    log_to_mlflow(results, standard, root, config, plot_files, provenance={"dataset_fingerprint": dataset_fp, **provenance})
+    log_to_mlflow(
+        results,
+        standard,
+        root,
+        config,
+        plot_files,
+        provenance={"dataset_fingerprint": dataset_fp, **provenance},
+        category_f1=per_category_f1_table(
+            results, extraction, predictions, train_labels, test_labels, ctx
+        ),
+        checkpoint=ckpt_path,
+    )
     return primary

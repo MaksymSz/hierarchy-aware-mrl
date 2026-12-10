@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import csv
 import importlib.util
 import json
 import logging
 import math
+from collections.abc import Sequence
+from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -22,6 +25,57 @@ _METRIC_KEYS = (
     "predict_seconds",
     "bytes_per_paper",
 )
+
+
+_REPORT_FILES = ("comparison.md", "custom_metrics.md", "significance.md", "significance.json")
+_TABLE_FILES = (
+    "results.csv",
+    "summary.csv",
+    "custom_cells.csv",
+    "custom_summary.csv",
+    "custom_curves.csv",
+    "custom_cdi.csv",
+    "custom_alignment.csv",
+)
+
+
+def _summary_metrics(summary_csv: Path) -> dict[str, float]:
+    if not summary_csv.is_file():
+        return {}
+    with summary_csv.open(encoding="utf-8", newline="") as fh:
+        rows = list(csv.DictReader(fh))
+    if not rows:
+        return {}
+    metrics: dict[str, float] = {"num_configs": float(len(rows))}
+    for col, key in (
+        ("test_macro_f1", "best_test_macro_f1"),
+        ("test_accuracy", "best_test_accuracy"),
+    ):
+        vals = [float(r[col]) for r in rows if r.get(col) not in (None, "")]
+        finite = [v for v in vals if math.isfinite(v)]
+        if finite:
+            metrics[key] = max(finite)
+    return metrics
+
+
+def _significance_metrics(sig_json: Path) -> dict[str, float]:
+    if not sig_json.is_file():
+        return {}
+    data = json.loads(sig_json.read_text(encoding="utf-8"))
+    if data.get("status") != "ok":
+        return {}
+    metrics: dict[str, float] = {}
+    for src, dst in (
+        ("friedman_statistic", "friedman_statistic"),
+        ("friedman_p_value", "friedman_p_value"),
+        ("nemenyi_critical_difference", "nemenyi_critical_difference"),
+        ("models", "significance_models"),
+        ("blocks", "significance_blocks"),
+    ):
+        val = data.get(src)
+        if isinstance(val, (int, float)) and math.isfinite(val):
+            metrics[dst] = float(val)
+    return metrics
 
 
 class MlflowLogger:
@@ -72,8 +126,57 @@ class MlflowLogger:
                     if isinstance(record.get(k), (int, float)) and math.isfinite(record[k])
                 }
                 mlflow.log_metrics(metrics)
+                mlflow.log_dict(record, "cell.json")
         except Exception:
             logger.exception("MLflow logging failed for %s", record.get("cell_id"))
+
+    def log_summary(self, records: Sequence[dict[str, Any]]) -> None:
+        """One ``summary`` run holding every finished cell as a sortable evaluation table."""
+        rows = [r for r in records if r.get("status") == "ok"]
+        if not self.enabled or not rows:
+            return
+        mlflow = self._mlflow
+        columns = ("cell_id", "embedder", "classifier", "reduction", "dim", "seed", *_METRIC_KEYS)
+        try:
+            with mlflow.start_run(run_name="summary"):
+                mlflow.set_tag("stage", "benchmark-summary")
+                mlflow.log_metric("cells", len(rows))
+                mlflow.log_table({c: [r.get(c) for r in rows] for c in columns}, "eval/cells.json")
+        except Exception:
+            logger.exception("MLflow summary logging failed")
+
+    def log_report(self, run_dir: Path, *, run_name: str | None = None) -> None:
+        """Log post-run comparison reports, tables, and figures under a ``report`` run."""
+        if not self.enabled:
+            return
+        reports = [run_dir / name for name in _REPORT_FILES if (run_dir / name).is_file()]
+        tables = [run_dir / name for name in _TABLE_FILES if (run_dir / name).is_file()]
+        fig_dir = run_dir / "figures"
+        plots = sorted(fig_dir.glob("*.png")) if fig_dir.is_dir() else []
+        if not (reports or tables or plots):
+            return
+        mlflow = self._mlflow
+        try:
+            label = f"report-{run_name}" if run_name else "report"
+            tags = {"stage": "benchmark-report"}
+            if run_name:
+                tags["run_name"] = run_name
+            with mlflow.start_run(run_name=label):
+                mlflow.set_tags(tags)
+                metrics = {
+                    **_summary_metrics(run_dir / "summary.csv"),
+                    **_significance_metrics(run_dir / "significance.json"),
+                }
+                if metrics:
+                    mlflow.log_metrics(metrics)
+                for path in reports:
+                    mlflow.log_artifact(str(path))
+                for path in tables:
+                    mlflow.log_artifact(str(path), artifact_path="tables")
+                for path in plots:
+                    mlflow.log_artifact(str(path), artifact_path="plots")
+        except Exception:
+            logger.exception("MLflow report logging failed for %s", run_dir)
 
     def close(self) -> None:
         if self.enabled and self._previous is not None:
