@@ -1,26 +1,25 @@
 # Embedder x width x classifier benchmark grid.
-# Results land in outputs/benchmark/<run_name>/ ; change run_name to keep a run separate.
 
 run_name: default
 
-dimensions: [32, 64, 128, 256, 384, 512]   # widths above an embedder's native width are skipped
-seeds: [0]                                  # seeds vary the classifier/sampler, not the embedding
+dimensions: [32, 64, 128, 256, 384, 512, 768]       # widths above an embedder's native width are skipped
+seeds: [0, 1, 2]                               # seeds vary the classifier/sampler, not the embedding
+
 # Applied to embedders that are not nested (nested ones: SVD/LSA, Matryoshka checkpoints, always prefix).
 reductions: [prefix, pca]
-class_weighting: balanced                   # none | balanced (sample weights from train counts)
+class_weighting: balanced                      # none | balanced (sample weights from train counts)
 n_jobs: -1
-retrieval: true                             # cosine retrieval, test queries vs. train corpus
+retrieval: true                                # cosine retrieval, test queries vs. train corpus
 retrieval_k: [1, 5, 10]
-tracking: true                              # one MLflow run per cell when mlflow is installed
-mlflow_experiment: arxiv-mrl-benchmark
-results_dir: outputs/benchmark
+tracking: true                                 # one MLflow run per cell when mlflow is installed
+mlflow_experiment: 20261215-benchmark
 
 # Same trial budget for every classifier; the search runs on the validation split only.
 tuning:
-  method: random                            # none | grid | random
+  method: random                               # none | grid | random
   max_trials: 8
-  metric: macro_f1                          # macro_f1 | accuracy
-  max_cell_minutes: 30                      # stop trying candidates after this long (>= 1 trial)
+  metric: macro_f1                             # macro_f1 | accuracy
+  max_cell_minutes: 30                         # stop trying candidates after this long (>= 1 trial)
 
 embedders:
   # view = which preprocessed text each model reads (raw = title + abstract, as composed).
@@ -29,10 +28,9 @@ embedders:
   - {name: w2v, label: w2v_skipgram, view: neural, params: {sg: 1}}
   - {name: w2v, label: w2v_cbow, view: neural, params: {sg: 0}}
   - {name: minilm, view: raw}
-  # Trained encoders (need `make train EXPERIMENT=...` first; skipped by `bench embed` otherwise).
+  - {name: minilm, label: gte_base, view: raw, params: {model_name: thenlper/gte-base}}
+  - {name: minilm, label: mpnet, view: raw, params: {model_name: sentence-transformers/all-mpnet-base-v2}}
   - {name: "ckpt:baseline"}
-  - {name: "ckpt:mrl"}
-  - {name: "ckpt:hierarchical"}
   - {name: "ckpt:hierarchy_mrl"}
 
 classifiers:
@@ -48,9 +46,5 @@ classifiers:
     params: {n_estimators: 200}
     search: {max_depth: [null, 30]}
     max_train_samples: 50000        # tree models train on a seeded subsample (documented cost cap)
-  - name: xgboost
-    params: {n_estimators: 300}
-    search: {max_depth: [4, 6], learning_rate: [0.1, 0.3]}
-    max_train_samples: 50000
   - name: mlp
     search: {alpha: [0.0001, 0.001], hidden_layer_sizes: [[256], [512]]}
