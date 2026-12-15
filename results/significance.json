@@ -1,0 +1,192 @@
+{
+  "status": "ok",
+  "metric": "test_macro_f1",
+  "alpha": 0.05,
+  "blocks_total": 126,
+  "models": 16,
+  "blocks": 90,
+  "friedman_statistic": 1186.3137254901958,
+  "friedman_p_value": 1.4239481014545092e-243,
+  "nemenyi_critical_difference": 2.4315330452280475,
+  "mean_ranks": {
+    "gte_base / pca": 1.3333333333333333,
+    "mpnet / pca": 1.9444444444444444,
+    "minilm / pca": 3.7888888888888888,
+    "mpnet / prefix": 4.122222222222222,
+    "minilm / prefix": 6.155555555555556,
+    "gte_base / prefix": 6.277777777777778,
+    "w2v_skipgram / pca": 6.9,
+    "ckpt_baseline / pca": 8.544444444444444,
+    "tfidf_svd / prefix": 8.811111111111112,
+    "ckpt_hierarchy_mrl / prefix": 9.566666666666666,
+    "w2v_skipgram / prefix": 10.466666666666667,
+    "ckpt_baseline / prefix": 10.88888888888889,
+    "w2v_cbow / pca": 12.977777777777778,
+    "bow_svd / prefix": 14.066666666666666,
+    "w2v_cbow / prefix": 14.155555555555555,
+    "ckpt_mrl / prefix": 16.0
+  },
+  "indistinguishable_pairs": [
+    [
+      "gte_base / pca",
+      "mpnet / pca"
+    ],
+    [
+      "mpnet / pca",
+      "minilm / pca"
+    ],
+    [
+      "mpnet / pca",
+      "mpnet / prefix"
+    ],
+    [
+      "minilm / pca",
+      "mpnet / prefix"
+    ],
+    [
+      "minilm / pca",
+      "minilm / prefix"
+    ],
+    [
+      "mpnet / prefix",
+      "minilm / prefix"
+    ],
+    [
+      "mpnet / prefix",
+      "gte_base / prefix"
+    ],
+    [
+      "minilm / prefix",
+      "gte_base / prefix"
+    ],
+    [
+      "minilm / prefix",
+      "w2v_skipgram / pca"
+    ],
+    [
+      "minilm / prefix",
+      "ckpt_baseline / pca"
+    ],
+    [
+      "gte_base / prefix",
+      "w2v_skipgram / pca"
+    ],
+    [
+      "gte_base / prefix",
+      "ckpt_baseline / pca"
+    ],
+    [
+      "w2v_skipgram / pca",
+      "ckpt_baseline / pca"
+    ],
+    [
+      "w2v_skipgram / pca",
+      "tfidf_svd / prefix"
+    ],
+    [
+      "ckpt_baseline / pca",
+      "tfidf_svd / prefix"
+    ],
+    [
+      "ckpt_baseline / pca",
+      "ckpt_hierarchy_mrl / prefix"
+    ],
+    [
+      "ckpt_baseline / pca",
+      "w2v_skipgram / prefix"
+    ],
+    [
+      "ckpt_baseline / pca",
+      "ckpt_baseline / prefix"
+    ],
+    [
+      "tfidf_svd / prefix",
+      "ckpt_hierarchy_mrl / prefix"
+    ],
+    [
+      "tfidf_svd / prefix",
+      "w2v_skipgram / prefix"
+    ],
+    [
+      "tfidf_svd / prefix",
+      "ckpt_baseline / prefix"
+    ],
+    [
+      "ckpt_hierarchy_mrl / prefix",
+      "w2v_skipgram / prefix"
+    ],
+    [
+      "ckpt_hierarchy_mrl / prefix",
+      "ckpt_baseline / prefix"
+    ],
+    [
+      "w2v_skipgram / prefix",
+      "ckpt_baseline / prefix"
+    ],
+    [
+      "ckpt_baseline / prefix",
+      "w2v_cbow / pca"
+    ],
+    [
+      "w2v_cbow / pca",
+      "bow_svd / prefix"
+    ],
+    [
+      "w2v_cbow / pca",
+      "w2v_cbow / prefix"
+    ],
+    [
+      "bow_svd / prefix",
+      "w2v_cbow / prefix"
+    ],
+    [
+      "bow_svd / prefix",
+      "ckpt_mrl / prefix"
+    ],
+    [
+      "w2v_cbow / prefix",
+      "ckpt_mrl / prefix"
+    ]
+  ],
+  "classifier_comparison": {
+    "status": "ok",
+    "metric": "test_macro_f1",
+    "alpha": 0.05,
+    "blocks_total": 98,
+    "models": 6,
+    "blocks": 98,
+    "friedman_statistic": 278.3673469387754,
+    "friedman_p_value": 4.463924739379429e-58,
+    "nemenyi_critical_difference": 0.7616158095295357,
+    "mean_ranks": {
+      "logreg": 1.7551020408163265,
+      "mlp": 2.163265306122449,
+      "hier_topdown_logreg": 2.857142857142857,
+      "nearest_centroid": 4.6020408163265305,
+      "knn": 4.663265306122449,
+      "random_forest": 4.959183673469388
+    },
+    "indistinguishable_pairs": [
+      [
+        "logreg",
+        "mlp"
+      ],
+      [
+        "mlp",
+        "hier_topdown_logreg"
+      ],
+      [
+        "nearest_centroid",
+        "knn"
+      ],
+      [
+        "nearest_centroid",
+        "random_forest"
+      ],
+      [
+        "knn",
+        "random_forest"
+      ]
+    ]
+  }
+}
