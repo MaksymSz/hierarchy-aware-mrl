@@ -51,14 +51,40 @@ def find_latest_checkpoint(root: Path, config: ProjectConfig) -> Path:
     return Path(summaries[-1].parents[1] / summary["best_checkpoint"])
 
 
+def _model_sections_compatible(saved: dict[str, Any], current: dict[str, Any]) -> bool:
+    """Model settings agree on every key both sides know; keys only one side has are ignored.
+
+    Newer training code adds model fields (e.g. transformer settings) that do not affect a
+    recurrent encoder, and older checkpoints lack fields added later.
+    """
+    return all(saved[key] == current[key] for key in saved.keys() & current.keys())
+
+
+def _token_remap(source: dict[str, int], target: dict[str, int]) -> torch.Tensor:
+    """Lookup table: id in the ``source`` vocabulary -> id of the same word in ``target``.
+
+    Words the target does not know map to ``<unk>`` (1); ``<pad>`` stays 0.
+    """
+    lut = torch.ones(max(source.values()) + 1, dtype=torch.long)
+    for word, idx in source.items():
+        lut[idx] = target.get(word, 1)
+    lut[0] = 0
+    return lut
+
+
 def load_checkpoint(
-    path: Path, config: ProjectConfig, data: ArxivDataModule
+    path: Path, config: ProjectConfig, data: ArxivDataModule, *, allow_remap: bool = False
 ) -> tuple[PaperClassifier, dict[str, Any]]:
     """Rebuild the model through Lightning's ``load_from_checkpoint`` and return it with metadata.
 
     ``data`` must be set up: the loss buffers (class weights, taxonomy matrix) are part of the
     checkpoint's state dict, so the module is rebuilt with the same inputs training used.
     Checkpoints are pickles; only load files produced by your own training runs.
+
+    With ``allow_remap`` a checkpoint trained on a different vocabulary or label set is still
+    loaded (it is rebuilt from its own saved vocabulary and labels) and ``meta["token_remap"]``
+    holds the table translating this data's token ids into the checkpoint's vocabulary. That is
+    only valid for extracting embeddings; head predictions would be in the checkpoint's labels.
     """
     if not path.is_file():
         raise FileNotFoundError(f"Checkpoint not found: {path}")
@@ -67,18 +93,43 @@ def load_checkpoint(
     if meta is None:
         raise ValueError(f"{path} lacks {CHECKPOINT_KEY!r} metadata; not a Trainer.fit checkpoint")
     saved, current = meta["config"], config.to_dict()
-    for section in ("experiment", "model"):
-        if saved[section] != current[section]:
-            raise ValueError(
-                f"Checkpoint {section} config differs from the requested experiment "
-                f"{config.experiment.name!r}; pass the matching --experiment"
-            )
-    if data.label_maps != meta["label_maps"] or data.vocabulary != meta["vocabulary"]:
+    if saved["experiment"] != current["experiment"] or not _model_sections_compatible(
+        saved["model"], current["model"]
+    ):
+        raise ValueError(
+            "Checkpoint experiment/model config differs from the requested experiment "
+            f"{config.experiment.name!r}; pass the matching --experiment"
+        )
+    same_data = data.label_maps == meta["label_maps"] and data.vocabulary == meta["vocabulary"]
+    if not same_data and not allow_remap:
         raise ValueError(
             "Processed vocabulary/label maps differ from those used for training; "
             "re-run preprocessing and training together"
         )
     assert data.taxonomy is not None
+    class_weights = data.class_weights
+    taxonomy = data.taxonomy
+    if not same_data:
+        taxonomy = taxonomy.with_archive_labels(meta["label_maps"]["category"])
+        class_weights = {
+            key.removeprefix("loss_fn.weights_"): torch.ones(tensor.shape)
+            for key, tensor in ckpt["state_dict"].items()
+            if key.startswith("loss_fn.weights_")
+        }
+        lut = _token_remap(data.vocabulary, meta["vocabulary"])
+        kept = sum(1 for word in data.vocabulary if word in meta["vocabulary"])
+        meta = {
+            **meta,
+            "token_remap": lut,
+            "remap_vocab_overlap": kept / max(len(data.vocabulary), 1),
+        }
+        logger.warning(
+            "Checkpoint vocabulary (%d) differs from the data (%d): remapping tokens, %.1f%% of "
+            "the data's word types exist in the checkpoint vocabulary",
+            len(meta["vocabulary"]),
+            len(data.vocabulary),
+            100 * meta["remap_vocab_overlap"],
+        )
     module = PaperLightningModule.load_from_checkpoint(
         path,
         map_location="cpu",
@@ -86,8 +137,8 @@ def load_checkpoint(
         config=config,
         vocabulary=meta["vocabulary"],
         label_maps=meta["label_maps"],
-        taxonomy=data.taxonomy,
-        class_weights=data.class_weights,
+        taxonomy=taxonomy,
+        class_weights=class_weights,
         provenance=meta.get("provenance"),
     )
     return module.model.eval(), meta
