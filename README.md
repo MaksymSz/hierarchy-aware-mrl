@@ -12,13 +12,15 @@ The research question is whether **hierarchy-aware Matryoshka representation lea
 gives compact embeddings that keep classification accuracy and reflect the arXiv taxonomy,
 compared with standard MRL, fixed-width encoders and text baselines.
 
-No pretrained language model is used for the core encoders. Pretrained MiniLM appears only as a
-zero-shot baseline in the benchmark.
+No pretrained language model is used for the core encoders. Pretrained sentence encoders
+(MiniLM, gte-base, all-mpnet-base-v2) appear only as baselines in the benchmark.
 
 **Status.** The data pipeline, the encoder training code (including contrastive pre-training),
-the evaluation metrics and the embedding benchmark are implemented and tested on synthetic data
-and on a small local sample. The full corpus (150k–250k papers) has not been harvested yet, and
-no results from it exist. See [Status](#status) below.
+the evaluation metrics and the embedding benchmark are implemented. The full benchmark has been
+run through Airflow on a 28,609-paper corpus (23,003 train / 2,865 val / 2,741 test, 147
+categories) with encoders trained by a collaborator. The trained encoders are far behind
+the pretrained baselines; see [Results so far](#results-so-far). A 150k–250k corpus has not been
+harvested.
 
 For a full written reference (every module, metric and data step), see the project dictionary
 in `.private/project-dictionary.md` (not committed).
@@ -26,7 +28,7 @@ in `.private/project-dictionary.md` (not committed).
 ## Setup
 
 Requirements: Python 3.12+, [uv](https://docs.astral.sh/uv/getting-started/installation/) and GNU Make.
-Airflow runs on Linux or WSL2 only.
+Airflow is developed for Linux and WSL2 and has also been run on macOS (Apple silicon).
 
 ```sh
 make setup      # uv sync --locked with the dev, bench, tracking and quality groups
@@ -124,27 +126,55 @@ caches are reused only when their inputs and config are unchanged.
 ## Benchmark
 
 `make bench` (or the individual `bench-*` targets) runs every embedder in `configs/benchmark.yaml` at
-every width, with every classifier, and writes comparison tables, significance tests and figures.
+every width, with every classifier and seed, and writes comparison tables, significance tests and figures.
 
 ```sh
 make bench-plan                        # cell count and skipped widths; writes plan.json
-make bench-embed FAMILY=baselines      # BoW/TF-IDF + SVD, Word2Vec, MiniLM
+make bench-embed FAMILY=baselines      # BoW/TF-IDF + SVD, Word2Vec, pretrained sentence encoders
 make bench-embed FAMILY=encoders       # trained checkpoints (skipped if none exist yet)
 make bench-run SHARD=0/4               # resumable; run shards in parallel
 make bench-metrics                     # custom research metrics (see below)
 make bench-aggregate bench-significance bench-report
 ```
 
-- **Embedders:** BoW-SVD, TF-IDF-SVD, Word2Vec (skip-gram and CBOW), MiniLM (zero-shot), and the
-  four trained encoders (`ckpt:<experiment>`).
-- **Widths:** 32, 64, 128, 256, 384, 512 (widths above an embedder's native size are skipped).
+- **Embedders:** BoW-SVD, TF-IDF-SVD, Word2Vec (skip-gram and CBOW), MiniLM, gte-base and
+  all-mpnet-base-v2 (pretrained, no fine-tuning; the last two are 768-d), and trained encoders
+  (`ckpt:<experiment>`). Any sentence-transformers model can be added as
+  `{name: minilm, label: <label>, view: raw, params: {model_name: <hf id>}}`.
+- **Widths:** `dimensions` in the config (default 32 to 768). Widths above an embedder's native size
+  are skipped. The planner assumes 512 until embeddings exist, so its cell count can be slightly low
+  for 768-d models.
 - **Reductions:** `prefix` and `pca` (PCA fitted on train). Nested embedders use `prefix` only.
+  PCA is clearly better than prefix for non-nested models.
 - **Classifiers:** logistic regression, kNN (cosine), nearest centroid, hierarchical top-down logistic
-  regression, random forest, XGBoost, MLP.
-- **Tuning:** validation split only, a fixed trial budget per cell, and the test split is never used
-  for selection.
-- **Outputs** (`outputs/benchmark/<run_name>/`): per-cell JSONL results, saved predictions,
-  `comparison.md`, `significance.md` (Friedman and Nemenyi), figures, and `custom_metrics.md`.
+  regression, random forest (capped to 50k training rows), MLP. XGBoost is supported but off by default
+  because it dominates the runtime.
+- **Seeds:** vary the classifier and sampler only, not the embedding. Deterministic classifiers (logreg,
+  kNN, nearest centroid, hierarchical logreg) return identical scores for every seed.
+- **Tuning:** validation split only, a fixed trial budget per cell (`tuning.method: random`), and the
+  test split is never used for selection.
+- **Outputs** (`outputs/<run_id>/benchmark/`; the run id is the Airflow `run_id` parameter or a
+  timestamp): `results.csv` and `results.parquet` (one row per cell), saved predictions, embeddings,
+  `comparison.md`, `significance.md`, `custom_metrics.md` plus `custom_*.csv`, and `figures/`. Each cell
+  is also logged to MLflow (`mlflow_experiment`).
+- **Significance:** Friedman test with Nemenyi post-hoc, once with embedders as the compared models
+  (blocks: width × classifier × seed) and once with classifiers (blocks: embedder × reduction × width,
+  seeds averaged to avoid counting identical deterministic runs repeatedly). The embedder test still
+  uses seeds as blocks, so its p-value is overstated; read the ranking, not the p-value.
+
+### Plugging in externally trained encoders
+
+A trained run is picked up as `ckpt:<experiment>` when
+`outputs/<experiment>/<run>/results/fit_summary.json` exists and its `best_checkpoint` path
+(relative to the run) points to a `.ckpt` file. Copy the run folder (`checkpoints/`, `results/`,
+`config.yaml`) into `outputs/`, then list `- {name: "ckpt:<experiment>"}` under `embedders`.
+
+- If the checkpoint was trained on a different vocabulary, tokens are remapped to the current
+  vocabulary by word; unseen words become `<unk>`. The overlap is recorded in the embedding's
+  `meta.json` (`token_remap`). Scores for such models are understated.
+- Encoders are embedded through `scripts/bench_embed.py` (the DAG and `make bench-embed` use it).
+  It imports torch before the package, because importing xgboost first (done in
+  `arxiv_mrl/__init__.py`) makes loading a Lightning checkpoint segfault on macOS.
 
 Custom metrics, defined in `docs/04-metrics.md`:
 
@@ -158,9 +188,31 @@ Custom metrics, defined in `docs/04-metrics.md`:
 
 Details, caveats and config keys are in `docs/05-benchmark.md`.
 
+## Results so far
+
+Full benchmark, 1,764 cells, test macro-F1, best over widths, classifiers and seeds
+(`results/20261215-benchmark`):
+
+| Embedder | Best | Note |
+| --- | --- | --- |
+| gte-base | 0.476 | prefix at 768-d; with PCA 0.449 already at 128-d |
+| all-mpnet-base-v2 | 0.473 | PCA |
+| MiniLM | 0.438 | |
+| TF-IDF-SVD / Word2Vec skip-gram | 0.384 / 0.377 | |
+| trained `baseline` / `hierarchy_mrl` | 0.295 / 0.294 | on par with Word2Vec CBOW and BoW |
+| trained `mrl` | 0.157 | trained on a 2.3k-paper sample, not comparable |
+
+- Pretrained encoders with PCA are significantly better than all trained encoders.
+- The learned nesting works: `hierarchy_mrl` keeps about 96% of its macro-F1 at 32 dimensions, while
+  prefix-truncated gte-base keeps about 52%. The absolute level of the trained encoders is low.
+- Classifiers: logreg, MLP and hierarchical logreg form a top group; kNN, nearest centroid and random
+  forest form a bottom group. logreg is not significantly better than MLP. Hierarchical logreg does not
+  beat plain logreg on macro-F1.
+- Trained encoders reproduce the collaborator's own test numbers (macro-F1 about 0.29 to 0.30).
+
 ## Airflow
 
-Four DAGs, connected by Airflow assets. Set up on Linux or WSL2:
+Four DAGs, connected by Airflow assets. Set up on Linux, WSL2 or macOS:
 
 ```sh
 make workflow-install        # separate .airflow-venv with Airflow 3.1.8
@@ -171,11 +223,17 @@ make airflow-trigger-full                 # all three stages in order
 make airflow-trigger-full STAGES="data benchmark"   # a subset
 ```
 
+To run only the benchmark, trigger `arxiv_embedding_benchmark` with
+`{"run_id": "<name>", "config": "configs/benchmark.yaml"}`. Results go to `outputs/<name>/benchmark/`.
+`make stop` stops Airflow, MLflow and the project's background processes. On a laptop, keep it awake
+(lid open or `caffeinate`); a sleeping machine pauses the run, and `evaluate_grid` resumes from the
+finished cells.
+
 | DAG | Role |
 | --- | --- |
 | `arxiv_data_pipeline` | Harvest per domain, merge, validate, preprocess, EDA. Emits `arxiv://processed_dataset`. |
 | `arxiv_encoder_training` | Trains the four experiments. Runs on the processed-dataset asset. Emits `arxiv://encoder_checkpoints`. |
-| `arxiv_embedding_benchmark` | Benchmark grid, custom metrics, aggregation, significance, report. Runs on the checkpoints asset. |
+| `arxiv_embedding_benchmark` | Benchmark grid, custom metrics, aggregation, significance, report. Runs on the checkpoints asset or by manual trigger. Baseline and encoder embedding run in parallel. |
 | `arxiv_full_pipeline` | Manual. Runs the three DAGs above in order and waits for each. |
 
 Each DAG also runs on its own. `arxiv_full_pipeline` passes `emit_asset=false` to the first two so a
@@ -191,26 +249,7 @@ stage does not start the next one twice.
 - Results are not comparable across different manifests, taxonomy versions or seeds. Record those
   alongside any result.
 
-## Status
-
-| Area | State |
-| --- | --- |
-| Packaging, config validation, Make and CLI | Implemented and tested |
-| OAI collector, cleaning, categories, taxonomy, splits, vocabulary, tensor cache | Implemented and tested. Run on a small local sample (about 2,800 papers); full harvest pending |
-| Validation gates and EDA report | Implemented and tested |
-| BiGRU-attention encoder, Matryoshka heads, hierarchy-aware loss, Lightning training | Implemented and tested on synthetic data. Not yet trained on the real corpus |
-| Contrastive pre-training and fine-tuning hand-off | Implemented and tested. Not yet run on real data |
-| Classification, retrieval and clustering metrics; plots | Implemented and tested |
-| Embedding benchmark and custom metrics | Implemented and run end to end on the local sample. Torch-dependent paths are verified only on synthetic data |
-| Airflow DAGs (four) | Implemented. DAG tests need the Airflow environment |
-| Trained encoder checkpoints from the full corpus | Not yet available |
-| Temporal drift and per-year accuracy; paired bootstrap and McNemar tests | Not implemented |
-
-Known issues and their resolutions are in `.private/problems/data_pipeline_issues.md`.
-
-Verification: `make check` runs ruff, mypy and pytest. The Airflow tests run with `make airflow-check`
-in the workflow environment.
-
+  
 ## Repository layout
 
 ```text
@@ -220,7 +259,7 @@ dags/                  Airflow DAGs
 data/{raw,interim,processed}/   generated data (git-ignored, except taxonomy.json and .gitkeep)
 docs/                  design notes, metrics definitions, benchmark guide, plan and status tracker
 outputs/               generated results, checkpoints and benchmark runs (git-ignored)
-scripts/               thin wrappers around the CLI, taxonomy and fixture generators
+scripts/               thin wrappers around the CLI, taxonomy and fixture generators, bench_embed.py, stop.sh
 src/arxiv_mrl/
   cli.py               shared command-line entry point
   data/                collection, cleaning, categories, taxonomy, splits, tokenizer, text views, EDA, validation
@@ -233,12 +272,3 @@ src/arxiv_mrl/
 tests/                 unit and integration tests; tests/fixtures holds a small corpus
 dags/, Makefile, pyproject.toml, uv.lock
 ```
-
-## Next steps
-
-1. Harvest the full corpus with `make collect-all` and check the cleaning, category and split reports.
-2. Train the four experiments on the full corpus and check that the training curves and checkpoints look
-   sane.
-3. Run the benchmark on the trained checkpoints and review the custom metrics (HACE, TAS, CDI) alongside
-   classification accuracy.
-4. Add temporal drift and bootstrap confidence intervals before writing up.
