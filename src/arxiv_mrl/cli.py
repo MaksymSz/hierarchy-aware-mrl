@@ -89,6 +89,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         "or a new one; 'new' forces a fresh timestamped folder)",
     )
     parser.add_argument(
+        "--model",
+        default=None,
+        help="Override the experiment's model config (name in configs/, e.g. model_transformer)",
+    )
+    parser.add_argument(
         "--validate-only", action="store_true", help="Validate config; no stage work"
     )
     parser.add_argument(
@@ -208,7 +213,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     data_only = args.cmd in DATA_COMMANDS and not args.validate_only
     experiment = args.experiment or (None if data_only else "baseline")
     try:
-        config = load_config(root, experiment)
+        config = load_config(root, experiment, args.model)
     except (ValueError, OSError, yaml.YAMLError) as exc:
         parser.error(str(exc))
 

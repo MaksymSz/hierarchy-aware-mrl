@@ -1,0 +1,56 @@
+# Adapter experiment: train a lightweight adapter on a frozen base embedding with each of the four
+# training protocols (baseline / mrl / hierarchical / hierarchy_mrl) and score the adapted
+# embeddings with the same grid as the main benchmark.
+#
+#   make adapter                      # train the adapters -> outputs/benchmark/adapter/embeddings
+#   make adapter-bench                # score them (bench run-cells + aggregate)
+#
+# The base embedding is read from the `default` benchmark run (run `make bench-embed` first).
+
+run_name: adapter
+
+dimensions: [32, 64, 128, 256, 384]   # minilm is 384-d
+seeds: [0]                            # classifier seed; adapter seeds are the embedder entries below
+reductions: [prefix, pca]             # applied to embeddings that are not nested
+class_weighting: balanced
+n_jobs: -1
+retrieval: true
+retrieval_k: [1, 5, 10]
+tracking: false
+mlflow_experiment: arxiv-mrl-benchmark-adapter
+results_dir: outputs/benchmark
+
+tuning:
+  method: random
+  max_trials: 8
+  metric: macro_f1
+  max_cell_minutes: 30
+
+embedders:
+  # Reference: the raw base embedding (copied from the default run), reduced by prefix and PCA.
+  - {name: minilm, label: minilm, view: raw}
+  # baseline = fixed width, category head only; mrl = nested widths; hierarchical = fixed width +
+  # group/archive/category heads + consistency term; hierarchy_mrl = nested + hierarchy.
+  # params: seed, hidden_dim, dropout, lr, weight_decay, batch_size, max_epochs, patience, base_run
+  - {name: "adapter:minilm:baseline", label: adapt_baseline_s0, params: {seed: 0}}
+  - {name: "adapter:minilm:mrl", label: adapt_mrl_s0, params: {seed: 0}}
+  - {name: "adapter:minilm:hierarchical", label: adapt_hierarchical_s0, params: {seed: 0}}
+  - {name: "adapter:minilm:hierarchy_mrl", label: adapt_hierarchy_mrl_s0, params: {seed: 0}}
+  - {name: "adapter:minilm:baseline", label: adapt_baseline_s1, params: {seed: 1}}
+  - {name: "adapter:minilm:mrl", label: adapt_mrl_s1, params: {seed: 1}}
+  - {name: "adapter:minilm:hierarchical", label: adapt_hierarchical_s1, params: {seed: 1}}
+  - {name: "adapter:minilm:hierarchy_mrl", label: adapt_hierarchy_mrl_s1, params: {seed: 1}}
+  - {name: "adapter:minilm:baseline", label: adapt_baseline_s2, params: {seed: 2}}
+  - {name: "adapter:minilm:mrl", label: adapt_mrl_s2, params: {seed: 2}}
+  - {name: "adapter:minilm:hierarchical", label: adapt_hierarchical_s2, params: {seed: 2}}
+  - {name: "adapter:minilm:hierarchy_mrl", label: adapt_hierarchy_mrl_s2, params: {seed: 2}}
+
+classifiers:
+  - name: logreg
+    search: {C: [0.1, 1.0, 10.0]}
+  - name: knn
+    search: {n_neighbors: [5, 15, 30], weights: [uniform, distance]}
+  - name: nearest_centroid
+    search: {temperature: [0.02, 0.05, 0.1]}
+  - name: hier_topdown_logreg
+    search: {C: [1.0, 10.0]}

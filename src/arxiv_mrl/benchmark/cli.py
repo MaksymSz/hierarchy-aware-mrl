@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 ACTIONS = ("plan", "embed", "run-cells", "metrics", "aggregate", "significance", "report", "all")
-FAMILIES = ("all", "baselines", "encoders")
+FAMILIES = ("all", "baselines", "encoders", "adapters")
 
 
 def _plan(cfg: BenchmarkConfig, root: Path) -> int:

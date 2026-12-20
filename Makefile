@@ -18,7 +18,7 @@ AIRFLOW__CORE__DAGS_FOLDER := $(CURDIR)/dags
 AIRFLOW__CORE__LOAD_EXAMPLES := False
 export AIRFLOW_HOME AIRFLOW__CORE__DAGS_FOLDER AIRFLOW__CORE__LOAD_EXAMPLES
 
-.PHONY: bench-plan bench-embed bench-run bench-metrics bench-aggregate bench-significance bench-report bench help setup lock test lint format typecheck check smoke validate collect collect-all merge preprocess pretrain train evaluate pipeline build clear stop workflow-install airflow airflow-init airflow-check airflow-trigger airflow-trigger-full mlflow
+.PHONY: bench-plan bench-embed bench-run bench-metrics bench-aggregate bench-significance bench-report bench adapter-5seed-prep adapter-5seed help setup lock test lint format typecheck check smoke validate collect collect-all merge preprocess pretrain train evaluate pipeline build clear stop workflow-install airflow airflow-init airflow-check airflow-trigger airflow-trigger-full mlflow
 
 help:
 	@echo "setup | lock | check | format | smoke | build"
@@ -27,6 +27,7 @@ help:
 	@echo "Options: EXPERIMENT=baseline/mrl/hierarchical/hierarchy_mrl (+ _transformer variants) ARGS=--validate-only"
 	@echo "bench-plan | bench-embed | bench-run | bench-metrics | bench-aggregate | bench-significance | bench-report | bench"
 	@echo "         BENCH_CONFIG=configs/benchmark.yaml FAMILY=baselines|encoders SHARD=0/4 TUNING=none|grid|random"
+	@echo "adapter-5seed-prep | adapter-5seed   5-seed adapter study -> outputs/adapter5_<run> (RUNS='protocols bases ablation efficiency')"
 	@echo "clear   delete all generated data and outputs (asks first; FORCE=1 skips the prompt)"
 	@echo "stop    stop running Airflow, MLflow, and project background processes"
 	@echo "mlflow  (UI at http://$(MLFLOW_HOST):$(MLFLOW_PORT); override with MLFLOW_PORT=...)"
@@ -183,3 +184,33 @@ airflow-trigger:
 # Whole experiment through Airflow: data -> training -> benchmark. STAGES="data benchmark" runs a subset.
 airflow-trigger-full:
 	$(AIRFLOW_ENV)/bin/airflow dags trigger arxiv_full_pipeline $(if $(STAGES),--conf '{"stages": [$(shell echo '$(STAGES)' | sed 's/ /","/g' | sed 's/^/"/' | sed 's/$$/"/')]}')
+
+# 5-seed adapter study (configs/benchmark_adapter5_<run>.yaml). Each run writes to its own folder
+# outputs/adapter5_<run>/ (benchmark/ results, default/ staged base embeddings); the `default`
+# benchmark run supplies the bases (make bench-embed FAMILY=baselines first).
+ADAPTER5_SRC ?= outputs/benchmark/default
+ADAPTER5_OTHER_BASES ?= bow_svd tfidf_svd w2v_skipgram w2v_cbow
+RUNS ?= protocols bases ablation efficiency
+
+# Base embeddings are staged twice: as adapter input (default/) and as the raw reference
+# (benchmark/), so the benchmark finds them current instead of recomputing them.
+adapter-5seed-prep:
+	@test -d "$(ADAPTER5_SRC)/embeddings" || { echo "No base embeddings in $(ADAPTER5_SRC); run make bench-embed FAMILY=baselines"; exit 1; }
+	@for r in $(RUNS); do \
+		dir=outputs/adapter5_$$r; \
+		mkdir -p "$$dir/default/embeddings" "$$dir/benchmark/embeddings"; \
+		for f in labels.npz labels.json; do [ -f "$$dir/default/$$f" ] || cp "$(ADAPTER5_SRC)/$$f" "$$dir/default/$$f"; done; \
+		case $$r in bases) bases="$(ADAPTER5_OTHER_BASES)";; *) bases=minilm;; esac; \
+		for b in $$bases; do \
+			for d in default benchmark; do \
+				[ -d "$$dir/$$d/embeddings/$$b" ] || cp -R "$(ADAPTER5_SRC)/embeddings/$$b" "$$dir/$$d/embeddings/$$b" || exit 1; \
+			done; \
+		done; \
+	done
+
+adapter-5seed: adapter-5seed-prep
+	@for r in $(RUNS); do \
+		widths="32 128 384"; [ "$$r" = bases ] && widths="32 128 512"; \
+		$(UV) run --locked arxiv-mrl bench all --config configs/benchmark_adapter5_$$r.yaml --run-id adapter5_$$r $(ARGS) || exit 1; \
+		$(UV) run --locked python -m arxiv_mrl.benchmark.consistency --config configs/benchmark_adapter5_$$r.yaml --run-id adapter5_$$r --widths $$widths || exit 1; \
+	done

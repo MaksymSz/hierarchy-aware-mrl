@@ -5,7 +5,8 @@ Scheduling: data-aware schedule on Asset("arxiv://processed_dataset")
 Tasks:
   - resolve_experiments: turns `params.experiments` into one train command per experiment
   - train: one mapped task per experiment, e.g. baseline (fixed 512-d encoder), mrl (Matryoshka),
-    hierarchical (hierarchical loss), hierarchy_mrl (Matryoshka with hierarchical loss)
+    hierarchical (hierarchical loss), hierarchy_mrl (Matryoshka with hierarchical loss), and the
+    `<experiment>_transformer` variants (RoPE Transformer encoder)
 Emits: Asset("arxiv://encoder_checkpoints")
 """
 
@@ -24,7 +25,8 @@ ROOT = Path(__file__).resolve().parents[1]
 processed_dataset = Asset("arxiv://processed_dataset")
 encoder_checkpoints = Asset("arxiv://encoder_checkpoints")
 
-EXPERIMENTS = ("baseline", "mrl", "hierarchical", "hierarchy_mrl")
+BIGRU_EXPERIMENTS = ("baseline", "mrl", "hierarchical", "hierarchy_mrl")
+EXPERIMENTS = BIGRU_EXPERIMENTS + tuple(f"{e}_transformer" for e in BIGRU_EXPERIMENTS)
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 
 

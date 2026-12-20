@@ -17,6 +17,7 @@ TUNING_METHODS = ("none", "grid", "random")
 CLASS_WEIGHTINGS = ("none", "balanced")
 TUNING_METRICS = ("macro_f1", "accuracy")
 CKPT_PREFIX = "ckpt:"
+ADAPTER_PREFIX = "adapter:"
 
 NESTED_BY_DEFAULT = {"bow_svd": True, "tfidf_svd": True, "w2v": False, "minilm": False}
 DEFAULT_NATIVE_DIM = {"minilm": 384}
@@ -31,7 +32,7 @@ def _check_label(value: str, what: str) -> str:
 
 @dataclass(frozen=True)
 class EmbedderSpec:
-    """One embedding model; ``name`` is a registry key or ``ckpt:<experiment>``."""
+    """One embedding model: a registry key, ``ckpt:<exp>`` or ``adapter:<base>:<exp>``."""
 
     name: str
     label: str
@@ -44,15 +45,31 @@ class EmbedderSpec:
         return self.name.startswith(CKPT_PREFIX)
 
     @property
+    def is_adapter(self) -> bool:
+        return self.name.startswith(ADAPTER_PREFIX)
+
+    @property
     def experiment(self) -> str:
         return self.name[len(CKPT_PREFIX) :]
 
     @property
+    def adapter_base(self) -> str:
+        """Label of the base embedding the adapter is trained on (``adapter:<base>:<exp>``)."""
+        return self.name[len(ADAPTER_PREFIX) :].split(":")[0]
+
+    @property
+    def adapter_experiment(self) -> str:
+        return self.name[len(ADAPTER_PREFIX) :].split(":")[1]
+
+    @property
     def family(self) -> str:
+        if self.is_adapter:
+            return "adapters"
         return "encoders" if self.is_checkpoint else "baselines"
 
     def default_dim(self) -> int:
-        return DEFAULT_NATIVE_DIM.get(self.name, 512)
+        base = self.adapter_base if self.is_adapter else self.name
+        return DEFAULT_NATIVE_DIM.get(base, 512)
 
     def is_nested(self, native: bool | None = None) -> bool:
         """Config override first, then what the embedding artifact reports, then the default."""
@@ -60,6 +77,8 @@ class EmbedderSpec:
             return self.nested
         if native is not None:
             return native
+        if self.is_adapter:
+            return "mrl" in self.adapter_experiment  # mrl and hierarchy_mrl train nested widths
         return NESTED_BY_DEFAULT.get(self.name, False)
 
 
@@ -149,6 +168,11 @@ def _embedder(raw: Any) -> EmbedderSpec:
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", name[len(CKPT_PREFIX) :]):
             raise ValueError(f"Bad checkpoint embedder {name!r}; use ckpt:<experiment>")
         default_label = "ckpt_" + name[len(CKPT_PREFIX) :]
+    elif name.startswith(ADAPTER_PREFIX):
+        parts = name[len(ADAPTER_PREFIX) :].split(":")
+        if len(parts) != 2 or not all(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", p) for p in parts):
+            raise ValueError(f"Bad adapter embedder {name!r}; use adapter:<base>:<experiment>")
+        default_label = f"adapt_{parts[0]}_{parts[1]}"
     else:
         from arxiv_mrl.embeddings.registry import EMBEDDERS
 

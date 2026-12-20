@@ -1,0 +1,52 @@
+# Best hierarchical adapter (hierarchy_mrl + contrastive) on every classical vectorisation (512-d),
+# against the raw embedding and the plain hierarchy_mrl adapter. Base embeddings come from `default`.
+run_name: adapter_bases
+
+dimensions: [32, 64, 128, 256, 384, 512]
+seeds: [0]
+reductions: [prefix, pca]
+class_weighting: balanced
+n_jobs: -1
+retrieval: true
+retrieval_k: [1, 5, 10]
+tracking: false
+mlflow_experiment: arxiv-mrl-benchmark-adapter-bases
+results_dir: outputs/benchmark
+
+tuning:
+  method: random
+  max_trials: 8
+  metric: macro_f1
+  max_cell_minutes: 30
+
+embedders:
+  - {name: bow_svd, label: bow_svd, view: sparse}
+  - {name: tfidf_svd, label: tfidf_svd, view: sparse_ngrams}
+  - {name: w2v, label: w2v_skipgram, view: neural, params: {sg: 1}}
+  - {name: w2v, label: w2v_cbow, view: neural, params: {sg: 0}}
+  - {name: "adapter:bow_svd:hierarchy_mrl", label: bow_svd_hmrl_s0, params: {seed: 0}}
+  - {name: "adapter:bow_svd:hierarchy_mrl", label: bow_svd_con_s0, params: {seed: 0, contrastive: 0.5}}
+  - {name: "adapter:bow_svd:hierarchy_mrl", label: bow_svd_con_s1, params: {seed: 1, contrastive: 0.5}}
+  - {name: "adapter:bow_svd:hierarchy_mrl", label: bow_svd_con_s2, params: {seed: 2, contrastive: 0.5}}
+  - {name: "adapter:tfidf_svd:hierarchy_mrl", label: tfidf_svd_hmrl_s0, params: {seed: 0}}
+  - {name: "adapter:tfidf_svd:hierarchy_mrl", label: tfidf_svd_con_s0, params: {seed: 0, contrastive: 0.5}}
+  - {name: "adapter:tfidf_svd:hierarchy_mrl", label: tfidf_svd_con_s1, params: {seed: 1, contrastive: 0.5}}
+  - {name: "adapter:tfidf_svd:hierarchy_mrl", label: tfidf_svd_con_s2, params: {seed: 2, contrastive: 0.5}}
+  - {name: "adapter:w2v_skipgram:hierarchy_mrl", label: w2v_skipgram_hmrl_s0, params: {seed: 0}}
+  - {name: "adapter:w2v_skipgram:hierarchy_mrl", label: w2v_skipgram_con_s0, params: {seed: 0, contrastive: 0.5}}
+  - {name: "adapter:w2v_skipgram:hierarchy_mrl", label: w2v_skipgram_con_s1, params: {seed: 1, contrastive: 0.5}}
+  - {name: "adapter:w2v_skipgram:hierarchy_mrl", label: w2v_skipgram_con_s2, params: {seed: 2, contrastive: 0.5}}
+  - {name: "adapter:w2v_cbow:hierarchy_mrl", label: w2v_cbow_hmrl_s0, params: {seed: 0}}
+  - {name: "adapter:w2v_cbow:hierarchy_mrl", label: w2v_cbow_con_s0, params: {seed: 0, contrastive: 0.5}}
+  - {name: "adapter:w2v_cbow:hierarchy_mrl", label: w2v_cbow_con_s1, params: {seed: 1, contrastive: 0.5}}
+  - {name: "adapter:w2v_cbow:hierarchy_mrl", label: w2v_cbow_con_s2, params: {seed: 2, contrastive: 0.5}}
+
+classifiers:
+  - name: logreg
+    search: {C: [0.1, 1.0, 10.0]}
+  - name: knn
+    search: {n_neighbors: [5, 15, 30], weights: [uniform, distance]}
+  - name: nearest_centroid
+    search: {temperature: [0.02, 0.05, 0.1]}
+  - name: hier_topdown_logreg
+    search: {C: [1.0, 10.0]}

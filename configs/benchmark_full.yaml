@@ -1,0 +1,52 @@
+# Embedder x width x classifier benchmark grid.
+# Results land in outputs/benchmark/<run_name>/ ; change run_name to keep a run separate.
+
+run_name: full
+
+dimensions: [32, 64, 128, 256, 384, 512]   # widths above an embedder's native width are skipped
+seeds: [0]                                  # seeds vary the classifier/sampler, not the embedding
+# Applied to embedders that are not nested (nested ones: SVD/LSA, Matryoshka checkpoints, always prefix).
+reductions: [prefix, pca]
+class_weighting: balanced                   # none | balanced (sample weights from train counts)
+n_jobs: -1
+retrieval: true                             # cosine retrieval, test queries vs. train corpus
+retrieval_k: [1, 5, 10]
+tracking: false                              # one MLflow run per cell when mlflow is installed
+mlflow_experiment: arxiv-mrl-benchmark
+results_dir: outputs/benchmark
+
+# Same trial budget for every classifier; the search runs on the validation split only.
+tuning:
+  method: random                            # none | grid | random
+  max_trials: 8
+  metric: macro_f1                          # macro_f1 | accuracy
+  max_cell_minutes: 30                      # stop trying candidates after this long (>= 1 trial)
+
+embedders:
+  # view = which preprocessed text each model reads (raw = title + abstract, as composed).
+  - {name: bow_svd, view: sparse}
+  - {name: tfidf_svd, view: sparse_ngrams}
+  - {name: w2v, label: w2v_skipgram, view: neural, params: {sg: 1}}
+  - {name: w2v, label: w2v_cbow, view: neural, params: {sg: 0}}
+  - {name: minilm, view: raw}
+  # Trained encoders (need `make train EXPERIMENT=...` first; skipped by `bench embed` otherwise).
+  - {name: "ckpt:baseline"}
+  - {name: "ckpt:hierarchy_mrl"}
+  # Same four experiments with the RoPE Transformer encoder (make train EXPERIMENT=<name>_transformer).
+  - {name: "ckpt:hierarchy_mrl_transformer"}
+
+classifiers:
+  - name: logreg
+    search: {C: [0.1, 1.0, 10.0]}
+  - name: knn
+    search: {n_neighbors: [5, 15, 30], weights: [uniform, distance]}
+  - name: nearest_centroid
+    search: {temperature: [0.02, 0.05, 0.1]}
+  - name: hier_topdown_logreg       # hierarchy in the classifier: p(group) * p(category | group)
+    search: {C: [1.0, 10.0]}
+  - name: random_forest
+    params: {n_estimators: 200}
+    search: {max_depth: [null, 30]}
+    max_train_samples: 50000        # tree models train on a seeded subsample (documented cost cap)
+  - name: mlp
+    search: {alpha: [0.0001, 0.001], hidden_layer_sizes: [[256], [512]]}

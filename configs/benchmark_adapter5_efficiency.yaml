@@ -1,0 +1,75 @@
+# Data efficiency of the MiniLM adapters: trained on 5-50% of the train rows (seeded random subsets;
+# 100% is the `ablation` run: mrl_s* and hmrl_con_s*). Compares hierarchy_mrl + contrastive with
+# plain mrl at each size, 5 seeds each. Only the adapter (and its PCA init, class weights) sees the
+# subset; validation (early stopping) and the downstream classifiers use the full splits.
+# Run with `make adapter-5seed RUNS=efficiency`: results go to outputs/adapter5_efficiency/benchmark/.
+run_name: efficiency
+
+dimensions: [32, 64, 128, 256, 384]   # minilm is 384-d
+seeds: [0]                            # classifier seed; adapter seeds are the embedder entries below
+reductions: [prefix, pca]
+class_weighting: balanced
+n_jobs: -1
+retrieval: true
+retrieval_k: [1, 5, 10]
+tracking: false
+mlflow_experiment: arxiv-mrl-benchmark-adapter-5seed
+
+tuning:
+  method: random
+  max_trials: 8
+  metric: macro_f1
+  max_cell_minutes: 30
+
+embedders:
+  - {name: minilm, label: minilm, view: raw}
+  - {name: "adapter:minilm:mrl", label: mrl_f05_s0, params: {seed: 0, train_fraction: 0.05}}
+  - {name: "adapter:minilm:hierarchy_mrl", label: hmrlcon_f05_s0, params: {seed: 0, train_fraction: 0.05, contrastive: 0.5}}
+  - {name: "adapter:minilm:mrl", label: mrl_f05_s1, params: {seed: 1, train_fraction: 0.05}}
+  - {name: "adapter:minilm:hierarchy_mrl", label: hmrlcon_f05_s1, params: {seed: 1, train_fraction: 0.05, contrastive: 0.5}}
+  - {name: "adapter:minilm:mrl", label: mrl_f05_s2, params: {seed: 2, train_fraction: 0.05}}
+  - {name: "adapter:minilm:hierarchy_mrl", label: hmrlcon_f05_s2, params: {seed: 2, train_fraction: 0.05, contrastive: 0.5}}
+  - {name: "adapter:minilm:mrl", label: mrl_f05_s3, params: {seed: 3, train_fraction: 0.05}}
+  - {name: "adapter:minilm:hierarchy_mrl", label: hmrlcon_f05_s3, params: {seed: 3, train_fraction: 0.05, contrastive: 0.5}}
+  - {name: "adapter:minilm:mrl", label: mrl_f05_s4, params: {seed: 4, train_fraction: 0.05}}
+  - {name: "adapter:minilm:hierarchy_mrl", label: hmrlcon_f05_s4, params: {seed: 4, train_fraction: 0.05, contrastive: 0.5}}
+  - {name: "adapter:minilm:mrl", label: mrl_f10_s0, params: {seed: 0, train_fraction: 0.1}}
+  - {name: "adapter:minilm:hierarchy_mrl", label: hmrlcon_f10_s0, params: {seed: 0, train_fraction: 0.1, contrastive: 0.5}}
+  - {name: "adapter:minilm:mrl", label: mrl_f10_s1, params: {seed: 1, train_fraction: 0.1}}
+  - {name: "adapter:minilm:hierarchy_mrl", label: hmrlcon_f10_s1, params: {seed: 1, train_fraction: 0.1, contrastive: 0.5}}
+  - {name: "adapter:minilm:mrl", label: mrl_f10_s2, params: {seed: 2, train_fraction: 0.1}}
+  - {name: "adapter:minilm:hierarchy_mrl", label: hmrlcon_f10_s2, params: {seed: 2, train_fraction: 0.1, contrastive: 0.5}}
+  - {name: "adapter:minilm:mrl", label: mrl_f10_s3, params: {seed: 3, train_fraction: 0.1}}
+  - {name: "adapter:minilm:hierarchy_mrl", label: hmrlcon_f10_s3, params: {seed: 3, train_fraction: 0.1, contrastive: 0.5}}
+  - {name: "adapter:minilm:mrl", label: mrl_f10_s4, params: {seed: 4, train_fraction: 0.1}}
+  - {name: "adapter:minilm:hierarchy_mrl", label: hmrlcon_f10_s4, params: {seed: 4, train_fraction: 0.1, contrastive: 0.5}}
+  - {name: "adapter:minilm:mrl", label: mrl_f25_s0, params: {seed: 0, train_fraction: 0.25}}
+  - {name: "adapter:minilm:hierarchy_mrl", label: hmrlcon_f25_s0, params: {seed: 0, train_fraction: 0.25, contrastive: 0.5}}
+  - {name: "adapter:minilm:mrl", label: mrl_f25_s1, params: {seed: 1, train_fraction: 0.25}}
+  - {name: "adapter:minilm:hierarchy_mrl", label: hmrlcon_f25_s1, params: {seed: 1, train_fraction: 0.25, contrastive: 0.5}}
+  - {name: "adapter:minilm:mrl", label: mrl_f25_s2, params: {seed: 2, train_fraction: 0.25}}
+  - {name: "adapter:minilm:hierarchy_mrl", label: hmrlcon_f25_s2, params: {seed: 2, train_fraction: 0.25, contrastive: 0.5}}
+  - {name: "adapter:minilm:mrl", label: mrl_f25_s3, params: {seed: 3, train_fraction: 0.25}}
+  - {name: "adapter:minilm:hierarchy_mrl", label: hmrlcon_f25_s3, params: {seed: 3, train_fraction: 0.25, contrastive: 0.5}}
+  - {name: "adapter:minilm:mrl", label: mrl_f25_s4, params: {seed: 4, train_fraction: 0.25}}
+  - {name: "adapter:minilm:hierarchy_mrl", label: hmrlcon_f25_s4, params: {seed: 4, train_fraction: 0.25, contrastive: 0.5}}
+  - {name: "adapter:minilm:mrl", label: mrl_f50_s0, params: {seed: 0, train_fraction: 0.5}}
+  - {name: "adapter:minilm:hierarchy_mrl", label: hmrlcon_f50_s0, params: {seed: 0, train_fraction: 0.5, contrastive: 0.5}}
+  - {name: "adapter:minilm:mrl", label: mrl_f50_s1, params: {seed: 1, train_fraction: 0.5}}
+  - {name: "adapter:minilm:hierarchy_mrl", label: hmrlcon_f50_s1, params: {seed: 1, train_fraction: 0.5, contrastive: 0.5}}
+  - {name: "adapter:minilm:mrl", label: mrl_f50_s2, params: {seed: 2, train_fraction: 0.5}}
+  - {name: "adapter:minilm:hierarchy_mrl", label: hmrlcon_f50_s2, params: {seed: 2, train_fraction: 0.5, contrastive: 0.5}}
+  - {name: "adapter:minilm:mrl", label: mrl_f50_s3, params: {seed: 3, train_fraction: 0.5}}
+  - {name: "adapter:minilm:hierarchy_mrl", label: hmrlcon_f50_s3, params: {seed: 3, train_fraction: 0.5, contrastive: 0.5}}
+  - {name: "adapter:minilm:mrl", label: mrl_f50_s4, params: {seed: 4, train_fraction: 0.5}}
+  - {name: "adapter:minilm:hierarchy_mrl", label: hmrlcon_f50_s4, params: {seed: 4, train_fraction: 0.5, contrastive: 0.5}}
+
+classifiers:
+  - name: logreg
+    search: {C: [0.1, 1.0, 10.0]}
+  - name: knn
+    search: {n_neighbors: [5, 15, 30], weights: [uniform, distance]}
+  - name: nearest_centroid
+    search: {temperature: [0.02, 0.05, 0.1]}
+  - name: hier_topdown_logreg
+    search: {C: [1.0, 10.0]}

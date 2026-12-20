@@ -1,0 +1,57 @@
+# Adapters on the other bases (BOW/TF-IDF SVD, Word2Vec): hierarchy_mrl + contrastive, 5 seeds each.
+# 5 adapter seeds (0-4). Run with `make adapter-5seed RUNS=bases`: results go to
+# outputs/adapter5_bases/benchmark/ and the base embeddings are read from outputs/adapter5_bases/default/
+# (staged from the `default` benchmark run by `make adapter-5seed-prep`).
+run_name: bases
+
+dimensions: [32, 64, 128, 256, 384, 512]
+seeds: [0]                            # classifier seed; adapter seeds are the embedder entries below
+reductions: [prefix, pca]             # applied to embeddings that are not nested
+class_weighting: balanced
+n_jobs: -1
+retrieval: true
+retrieval_k: [1, 5, 10]
+tracking: false
+mlflow_experiment: arxiv-mrl-benchmark-adapter-5seed
+
+tuning:
+  method: random
+  max_trials: 8
+  metric: macro_f1
+  max_cell_minutes: 30
+
+embedders:
+  - {name: bow_svd, label: bow_svd, view: sparse}
+  - {name: tfidf_svd, label: tfidf_svd, view: sparse_ngrams}
+  - {name: w2v, label: w2v_skipgram, view: neural, params: {sg: 1}}
+  - {name: w2v, label: w2v_cbow, view: neural, params: {sg: 0}}
+  - {name: "adapter:bow_svd:hierarchy_mrl", label: bow_svd_con_s0, params: {seed: 0, contrastive: 0.5}}
+  - {name: "adapter:bow_svd:hierarchy_mrl", label: bow_svd_con_s1, params: {seed: 1, contrastive: 0.5}}
+  - {name: "adapter:bow_svd:hierarchy_mrl", label: bow_svd_con_s2, params: {seed: 2, contrastive: 0.5}}
+  - {name: "adapter:bow_svd:hierarchy_mrl", label: bow_svd_con_s3, params: {seed: 3, contrastive: 0.5}}
+  - {name: "adapter:bow_svd:hierarchy_mrl", label: bow_svd_con_s4, params: {seed: 4, contrastive: 0.5}}
+  - {name: "adapter:tfidf_svd:hierarchy_mrl", label: tfidf_svd_con_s0, params: {seed: 0, contrastive: 0.5}}
+  - {name: "adapter:tfidf_svd:hierarchy_mrl", label: tfidf_svd_con_s1, params: {seed: 1, contrastive: 0.5}}
+  - {name: "adapter:tfidf_svd:hierarchy_mrl", label: tfidf_svd_con_s2, params: {seed: 2, contrastive: 0.5}}
+  - {name: "adapter:tfidf_svd:hierarchy_mrl", label: tfidf_svd_con_s3, params: {seed: 3, contrastive: 0.5}}
+  - {name: "adapter:tfidf_svd:hierarchy_mrl", label: tfidf_svd_con_s4, params: {seed: 4, contrastive: 0.5}}
+  - {name: "adapter:w2v_skipgram:hierarchy_mrl", label: w2v_skipgram_con_s0, params: {seed: 0, contrastive: 0.5}}
+  - {name: "adapter:w2v_skipgram:hierarchy_mrl", label: w2v_skipgram_con_s1, params: {seed: 1, contrastive: 0.5}}
+  - {name: "adapter:w2v_skipgram:hierarchy_mrl", label: w2v_skipgram_con_s2, params: {seed: 2, contrastive: 0.5}}
+  - {name: "adapter:w2v_skipgram:hierarchy_mrl", label: w2v_skipgram_con_s3, params: {seed: 3, contrastive: 0.5}}
+  - {name: "adapter:w2v_skipgram:hierarchy_mrl", label: w2v_skipgram_con_s4, params: {seed: 4, contrastive: 0.5}}
+  - {name: "adapter:w2v_cbow:hierarchy_mrl", label: w2v_cbow_con_s0, params: {seed: 0, contrastive: 0.5}}
+  - {name: "adapter:w2v_cbow:hierarchy_mrl", label: w2v_cbow_con_s1, params: {seed: 1, contrastive: 0.5}}
+  - {name: "adapter:w2v_cbow:hierarchy_mrl", label: w2v_cbow_con_s2, params: {seed: 2, contrastive: 0.5}}
+  - {name: "adapter:w2v_cbow:hierarchy_mrl", label: w2v_cbow_con_s3, params: {seed: 3, contrastive: 0.5}}
+  - {name: "adapter:w2v_cbow:hierarchy_mrl", label: w2v_cbow_con_s4, params: {seed: 4, contrastive: 0.5}}
+
+classifiers:
+  - name: logreg
+    search: {C: [0.1, 1.0, 10.0]}
+  - name: knn
+    search: {n_neighbors: [5, 15, 30], weights: [uniform, distance]}
+  - name: nearest_centroid
+    search: {temperature: [0.02, 0.05, 0.1]}
+  - name: hier_topdown_logreg
+    search: {C: [1.0, 10.0]}

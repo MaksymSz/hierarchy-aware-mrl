@@ -46,7 +46,7 @@ def test_cli_eda(tmp_path: Path) -> None:
     shutil.copyfile(ROOT / "tests" / "fixtures" / "mini_corpus.jsonl", proc_dir / "manifest.jsonl")
     assert main(["eda", "--root", str(tmp_path)]) == 0
     # Assert report generated
-    reports = list((tmp_path / "outputs" / "reports").glob("*/eda/index.md"))
+    reports = list((tmp_path / "outputs").glob("*/eda/index.md"))
     assert len(reports) == 1
     assert reports[0].exists()
 

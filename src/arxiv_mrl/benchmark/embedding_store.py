@@ -215,6 +215,14 @@ def build_embedding_set(
     force: bool = False,
 ) -> EmbeddingSet:
     """Return cached embeddings when still valid, else compute and store them."""
+    if spec.is_adapter:
+        # Adapters train on a stored base embedding (see training.adapter), not on text.
+        from arxiv_mrl.training.adapter import fit_adapter_spec
+
+        fit_adapter_spec(root, spec, run_dir, force=force)
+        stored = load_embedding_set(run_dir, spec.label)
+        assert stored is not None
+        return stored
     fp = embedding_fingerprint(spec, config, root)
     if not force:
         cached = load_embedding_set(run_dir, spec.label, expected_fp=fp)
