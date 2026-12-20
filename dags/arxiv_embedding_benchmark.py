@@ -95,7 +95,7 @@ with DAG(
         t_embed_encoders = BashOperator(
             task_id="embed_encoders",
             bash_command=(
-                "uv run --locked arxiv-mrl bench embed --family encoders "
+                "uv run --locked python scripts/bench_embed.py --family encoders "
                 '--config "{{ params.config }}"' + RUN_ID_ARG
             ),
             env=_SAFE_ENV,

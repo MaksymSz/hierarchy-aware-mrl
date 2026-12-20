@@ -156,6 +156,20 @@ def _embed_text(
     return es, {"name": spec.name, "view": spec.view, "device": embedder.device}
 
 
+class _RemappedLoader:
+    """Iterates a loader, translating token ids into another vocabulary."""
+
+    def __init__(self, loader: Any, remap: Any) -> None:
+        self._loader, self._remap = loader, remap
+
+    def __len__(self) -> int:
+        return len(self._loader)
+
+    def __iter__(self) -> Any:
+        for batch in self._loader:
+            yield {**batch, "token_ids": self._remap[batch["token_ids"]]}
+
+
 def _embed_checkpoint(
     spec: EmbedderSpec, config: ProjectConfig, root: Path
 ) -> tuple[EmbeddingSet, dict[str, Any]]:
@@ -171,12 +185,16 @@ def _embed_checkpoint(
     data = ArxivDataModule(exp_config, root)
     data.setup("test")
     device = torch.device(exp_config.training.device)
-    model, _ = load_checkpoint(ckpt, exp_config, data)
+    model, meta = load_checkpoint(ckpt, exp_config, data, allow_remap=True)
     model.to(device)
+    remap = meta.get("token_remap")
     vectors: dict[str, NDArray[np.float32]] = {}
     latency = float("nan")
     for split in SPLITS:
-        tensor, per_paper = extract_embeddings(model, data._loader(split, shuffle=False), device)
+        loader = data._loader(split, shuffle=False)
+        if remap is not None:
+            loader = _RemappedLoader(loader, remap)
+        tensor, per_paper = extract_embeddings(model, loader, device)
         vectors[split] = tensor.numpy().astype(np.float32)
         if split == "test":
             latency = per_paper
@@ -190,7 +208,14 @@ def _embed_checkpoint(
         family="neural",
         latency_us_per_paper=latency,
     )
-    return es, {"name": spec.name, "checkpoint": str(ckpt), "experiment": spec.experiment}
+    extra: dict[str, Any] = {"name": spec.name, "checkpoint": str(ckpt), "experiment": spec.experiment}
+    if remap is not None:
+        extra["token_remap"] = {
+            "checkpoint_vocab_size": len(meta["vocabulary"]),
+            "data_vocab_size": len(data.vocabulary),
+            "word_type_overlap": meta["remap_vocab_overlap"],
+        }
+    return es, extra
 
 
 def embedding_fingerprint(spec: EmbedderSpec, config: ProjectConfig, root: Path) -> str:

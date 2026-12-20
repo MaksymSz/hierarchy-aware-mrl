@@ -118,7 +118,7 @@ bench-plan:
 	$(UV) run --locked arxiv-mrl bench plan $(BENCH_ARGS)
 
 bench-embed:
-	$(UV) run --locked arxiv-mrl bench embed --family $(FAMILY) $(BENCH_ARGS)
+	$(UV) run --locked python scripts/bench_embed.py --family $(FAMILY) $(BENCH_ARGS)
 
 bench-run:
 	$(UV) run --locked arxiv-mrl bench run-cells $(if $(SHARD),--shard $(SHARD)) $(if $(TUNING),--tuning $(TUNING)) $(BENCH_ARGS)

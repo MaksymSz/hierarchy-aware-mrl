@@ -78,6 +78,18 @@ class Taxonomy:
                 extra[synthetic] = TaxonomyNode(synthetic, "category", node.parent)
         return Taxonomy([*self._nodes.values(), *extra.values()])
 
+    def with_archive_labels(self, labels: Iterable[str]) -> "Taxonomy":
+        """Make bare archive names (e.g. ``astro-ph``) usable as categories."""
+        extra: list[TaxonomyNode] = []
+        for label in labels:
+            if label in self._nodes:
+                continue
+            archive = self._nodes.get(f"a:{label}")
+            if archive is None or archive.parent is None:
+                raise ValueError(f"Label {label!r} is neither a taxonomy category nor an archive")
+            extra.append(TaxonomyNode(label, "category", archive.parent))
+        return Taxonomy([*self._nodes.values(), *extra])
+
     @classmethod
     def from_json(cls, path: Path) -> "Taxonomy":
         """Read {source, version, nodes:[{id, level, parent}]} taxonomy artifact."""
